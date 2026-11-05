@@ -18,7 +18,8 @@ This file provides guidance to Claude Code (claude.ai/code) when working with co
 - Generate certain unit tests if you can. 
 - When we have to deal with some front-end stuff(HTML/CSS/JavaScript/...):
   - DO NOT use complicated front-end framework, simple pure HTML/CSS/JavaScript is preferred.
-  - The modification should take place in the "const" variables in `template.go`, so we can run the server at any directory, without having to copy the HTML files and resources.
+  - Page templates live in `internal/tmpl/templates/*.html` and are embedded into the binary via `go:embed` (`internal/tmpl/tmpl.go`), so the server still runs from any directory without copying HTML files. Edit those files directly.
+  - Logic shared across pages goes into its own `{{define "name"}}` file in that directory and is included with `{{template "name"}}` (e.g. `vimkeys.html` for the Vimium-style shortcuts), instead of being copy-pasted into each page.
   - I'm not so good at front-end, so if advance/complex CSS feature is used, explain them please.
 
 ## Important Notes
