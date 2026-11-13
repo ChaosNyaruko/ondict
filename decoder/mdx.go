@@ -15,7 +15,6 @@ import (
 	"fmt"
 	"hash/adler32"
 	"io"
-	"math"
 	"os"
 	"path/filepath"
 	"reflect"
@@ -295,50 +294,47 @@ func (m *MDict) ReadAtIndex(index int) []byte {
 		log.Fatalf("invalid index for %s.%s", m.header.Title, m.t)
 	}
 
-	var offset1 uint64 = math.MaxUint64
+	start := m.keys[index].offset
+	var end uint64
 	if index < len(m.keys)-1 {
-		offset1 = m.keys[index+1].offset
-	}
-	offset := m.keys[index].offset
-	total := uint64(0)
-	totalDecomp := uint64(0)
-	pre := -1
-	preDecomp := -1
-	iBlock := -1
-	i1Block := -1
-	for i := uint64(0); i < m.recordHeader.NumBlocks; i++ {
-		log.Tracef("%d block: %v->%v", i, m.recordBlockSizes[i].CompSize, m.recordBlockSizes[i].DecompSize)
-		pre = int(total)
-		preDecomp = int(totalDecomp)
-		total += m.recordBlockSizes[i].CompSize
-		totalDecomp += m.recordBlockSizes[i].DecompSize
-		if offset < totalDecomp {
-			iBlock = int(i)
-			if offset1 < totalDecomp {
-				i1Block = iBlock
-			} else {
-				i1Block = iBlock + 1
-			}
-			break
+		end = m.keys[index+1].offset
+	} else {
+		// The final entry ends at the end of the decoded record stream,
+		// which may be several blocks after its starting offset.
+		for _, block := range m.recordBlockSizes {
+			end += block.DecompSize
 		}
 	}
-	log.Tracef("index: %v, iBlock: %d, i1Block: %d, pre: %d, preDecomp: %d, total: %d, totalDecomp: %d, offset:%d",
-		index, iBlock, i1Block, pre, preDecomp, total, totalDecomp, m.lazyOffset)
-	if iBlock < 0 {
-		log.Fatalf("doesn't find a valid block for offset %d, index: %d", iBlock, index)
+	if start == end {
+		return []byte{}
 	}
-	decompressed := m.fetchNthRecordBlock(iBlock, pre)
-	offset = offset - uint64(preDecomp)
-	offset1 = offset1 - uint64(preDecomp)
-	if iBlock == i1Block { // | ---*--*- | -------- |
-		return decompressed[offset:offset1]
-	} else if i1Block < len(m.recordBlockSizes) { // | ---*--- | -*-- |
-		decompressed1 := m.fetchNthRecordBlock(i1Block, int(total))
-		decompressed = append(decompressed, decompressed1...)
-		return decompressed[offset:offset1]
+
+	var result []byte
+	var blockStart uint64
+	var compressedOffset int
+	for i, block := range m.recordBlockSizes {
+		blockEnd := blockStart + block.DecompSize
+		if start < blockEnd && blockStart < end {
+			data := m.fetchNthRecordBlock(i, compressedOffset)
+			from := max(start, blockStart) - blockStart
+			to := min(end, blockEnd) - blockStart
+			if start >= blockStart && end <= blockEnd {
+				// Keep the single-block path free of an extra allocation/copy.
+				return data[from:to]
+			}
+			if result == nil {
+				result = make([]byte, 0, end-start)
+			}
+			result = append(result, data[from:to]...)
+		}
+		if end <= blockEnd {
+			return result
+		}
+		compressedOffset += int(block.CompSize)
+		blockStart = blockEnd
 	}
-	// i1Block == len(m.recordBlockSizes) , index is inside the last block | ---*--- |
-	return decompressed[offset:]
+	log.Fatalf("record range [%d, %d) exceeds record blocks for index %d", start, end, index)
+	return nil
 }
 
 // DumpDict may cost quite a long time, use it when you actually need the whole data
