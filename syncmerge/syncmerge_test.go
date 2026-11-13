@@ -5,6 +5,9 @@ import (
 	"path/filepath"
 	"testing"
 
+	"time"
+
+	"github.com/ncruces/go-sqlite3"
 	"github.com/stretchr/testify/require"
 
 	"github.com/ChaosNyaruko/ondict/store"
@@ -265,4 +268,122 @@ func TestStats_Add(t *testing.T) {
 	b := Stats{Inserted: 10, Updated: 20, Unchanged: 30, TombstonesPropagated: 40}
 	got := a.Add(b)
 	require.Equal(t, Stats{Inserted: 11, Updated: 22, Unchanged: 33, TombstonesPropagated: 44}, got)
+}
+
+// These wrappers interleave a second connection's write immediately after
+// the merge reads its destination. There are no scheduling sleeps: a zero
+// busy timeout makes a competing writer return BUSY while the lock is held.
+type interleavedWordbank struct {
+	store.WordbankStore
+	afterRead func()
+}
+
+func (w interleavedWordbank) ListSince(ctx context.Context, since time.Time) ([]store.WordbankRow, error) {
+	rows, err := w.WordbankStore.ListSince(ctx, since)
+	if err == nil {
+		w.afterRead()
+	}
+	return rows, err
+}
+
+func (w interleavedWordbank) Update(ctx context.Context, merge func([]store.WordbankRow) ([]store.WordbankRow, error)) error {
+	return w.WordbankStore.Update(ctx, func(rows []store.WordbankRow) ([]store.WordbankRow, error) {
+		w.afterRead()
+		return merge(rows)
+	})
+}
+
+type interleavedHistory struct {
+	store.HistoryStore
+	afterRead func()
+}
+
+func (h interleavedHistory) ListSince(ctx context.Context, since time.Time) ([]store.HistoryRow, error) {
+	rows, err := h.HistoryStore.ListSince(ctx, since)
+	if err == nil {
+		h.afterRead()
+	}
+	return rows, err
+}
+
+func (h interleavedHistory) Update(ctx context.Context, merge func([]store.HistoryRow) ([]store.HistoryRow, error)) error {
+	return h.HistoryStore.Update(ctx, func(rows []store.HistoryRow) ([]store.HistoryRow, error) {
+		h.afterRead()
+		return merge(rows)
+	})
+}
+
+func TestMergeWordbankPreservesInterleavedTombstone(t *testing.T) {
+	ctx := context.Background()
+	path := filepath.Join(t.TempDir(), "destination.db")
+	dst, err := store.OpenSQLiteWordbank(path)
+	require.NoError(t, err)
+	defer dst.Close()
+	other, err := store.OpenSQLiteWordbank(path)
+	require.NoError(t, err)
+	defer other.Close()
+	_, err = other.DB().Exec("PRAGMA busy_timeout=0")
+	require.NoError(t, err)
+
+	old := openTempWordbank(t, "old.db")
+	newer := openTempWordbank(t, "newer.db")
+	row := store.WordbankRow{Word: "apple", CreateTime: "2024-01-01T00:00:00Z", UpdateTime: "2024-06-01T00:00:00Z"}
+	require.NoError(t, old.Upsert(ctx, row))
+	row.UpdateTime = "2024-12-01T00:00:00Z"
+	row.DeletedAt = row.UpdateTime
+	require.NoError(t, newer.Upsert(ctx, row))
+
+	var competingErr error
+	gated := interleavedWordbank{WordbankStore: dst, afterRead: func() {
+		_, competingErr = MergeWordbank(ctx, other, newer)
+	}}
+	_, err = MergeWordbank(ctx, gated, old)
+	require.NoError(t, err)
+	if competingErr != nil {
+		require.ErrorIs(t, competingErr, sqlite3.BUSY)
+		_, err = MergeWordbank(ctx, other, newer)
+		require.NoError(t, err)
+	}
+
+	rows, err := dst.ListSince(ctx, time.Time{})
+	require.NoError(t, err)
+	require.Len(t, rows, 1)
+	require.Equal(t, row.UpdateTime, rows[0].UpdateTime)
+	require.Equal(t, row.DeletedAt, rows[0].DeletedAt, "older merge must not resurrect the newer tombstone")
+}
+
+func TestMergeHistoryPreservesInterleavedAppend(t *testing.T) {
+	ctx := context.Background()
+	path := filepath.Join(t.TempDir(), "destination.db")
+	dst, err := store.OpenSQLiteHistory(path)
+	require.NoError(t, err)
+	defer dst.Close()
+	other, err := store.OpenSQLiteHistory(path)
+	require.NoError(t, err)
+	defer other.Close()
+	_, err = other.DB().Exec("PRAGMA busy_timeout=0")
+	require.NoError(t, err)
+
+	src := openTempHistory(t, "source.db")
+	row := store.HistoryRow{Word: "doctor", Count: 5, CreateTime: "2024-01-01T00:00:00Z", UpdateTime: "2024-06-01T00:00:00Z"}
+	require.NoError(t, dst.Upsert(ctx, row))
+	row.UpdateTime = "2024-12-01T00:00:00Z"
+	require.NoError(t, src.Upsert(ctx, row))
+
+	var competingErr error
+	gated := interleavedHistory{HistoryStore: dst, afterRead: func() {
+		competingErr = other.Append(ctx, "doctor")
+	}}
+	_, err = MergeHistory(ctx, gated, src)
+	require.NoError(t, err)
+	if competingErr != nil {
+		require.ErrorIs(t, competingErr, sqlite3.BUSY)
+		require.NoError(t, other.Append(ctx, "doctor"))
+	}
+
+	rows, err := dst.List(ctx)
+	require.NoError(t, err)
+	require.Len(t, rows, 1)
+	require.Equal(t, 6, rows[0].Count, "merge must not discard the local query increment")
+	require.True(t, parseTimeStr(rows[0].UpdateTime).After(parseTimeStr(row.UpdateTime)))
 }

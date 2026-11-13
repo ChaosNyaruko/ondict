@@ -190,6 +190,8 @@ ondict merge history  --dst merged.db src1.db src2.db [--dry-run]
 
 对于 history，合并后的 `count` 取各来源的 `MAX`（幂等：重复合并同一个源不会出现重复计数）。
 
+每个来源到目标库的合并都在一个SQLite写事务内完成，包括冲突判定，避免并发同步或本地写入使合并快照过期。失败时会回滚该来源的整批写入；不同源文件以及wordbank/history两个数据库之间仍是独立事务。
+
 完整的设计依据见 [`docs/adr/0001-wordbank-history-sync.md`](docs/adr/0001-wordbank-history-sync.md)。
 
 ### 云端同步（自托管）

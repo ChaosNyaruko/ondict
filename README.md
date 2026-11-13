@@ -192,6 +192,8 @@ ondict merge history  --dst merged.db src1.db src2.db [--dry-run]
 
 For history, the merged `count` is `MAX` across sources (idempotent: re-merging the same source twice is a no-op).
 
+Each source-to-destination merge runs in a single SQLite write transaction, including conflict resolution. Concurrent sync pushes and local writes cannot overwrite the merge's snapshot; a failed merge rolls back that source's entire batch. Different source files and the wordbank/history databases remain separate transactions.
+
 See [`docs/adr/0001-wordbank-history-sync.md`](docs/adr/0001-wordbank-history-sync.md) for the full design rationale.
 
 ### Cloud sync (self-hosted)

@@ -439,6 +439,9 @@ func (r *rowSourceWordbank) ListChanged(_ context.Context, _, _ time.Time) ([]st
 func (r *rowSourceWordbank) Upsert(context.Context, store.WordbankRow) error {
 	return errClientReadOnly
 }
+func (r *rowSourceWordbank) Update(context.Context, func([]store.WordbankRow) ([]store.WordbankRow, error)) error {
+	return errClientReadOnly
+}
 func (r *rowSourceWordbank) GCTombstones(context.Context, time.Time) (int, error) {
 	return 0, errClientReadOnly
 }
@@ -472,6 +475,9 @@ func (r *rowSourceHistory) Review(_ context.Context, _, _ int) ([]store.HistoryR
 	return nil, errClientReadOnly
 }
 func (r *rowSourceHistory) Upsert(context.Context, store.HistoryRow) error { return errClientReadOnly }
+func (r *rowSourceHistory) Update(context.Context, func([]store.HistoryRow) ([]store.HistoryRow, error)) error {
+	return errClientReadOnly
+}
 func (r *rowSourceHistory) GCTombstones(context.Context, time.Time) (int, error) {
 	return 0, errClientReadOnly
 }

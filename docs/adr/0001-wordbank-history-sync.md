@@ -71,6 +71,7 @@ Merge engine (pure functions over the interfaces)     — pkg `syncmerge/`
   - Identity row wins by `MAX(update_time)` (LWW).
   - `create_time` always becomes `MIN(create_time_a, create_time_b)` so the earliest discovery is preserved.
   - Tombstone wins over a non-tombstone iff its `update_time` is greater (delete-then-readd works correctly).
+- **Atomicity.** Each merge reads its destination snapshot and applies the resulting writes in one SQLite `BEGIN IMMEDIATE` transaction (`sql.LevelSerializable` with the ncruces driver). `WordbankStore.Update` / `HistoryStore.Update` expose the snapshot-to-writes callback; conflict rules remain in `syncmerge`. This serializes against all writers to the same database, including local Add/Remove/Append calls and other connections or processes. Errors roll back the entire batch and return no applied stats. Source rows are read before acquiring the destination transaction, so merging a database into itself does not deadlock. Transactions are per source and per database, not across the whole sync cycle.
 - **Limitations.** Requires clocks that aren't wildly skewed. We accept that risk for personal devices.
 - **Revisit when.** We add multi-user or cross-trust-boundary sync.
 

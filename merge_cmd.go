@@ -128,7 +128,7 @@ func runMergeHistory(ctx context.Context, dstPath string, srcPaths []string, dry
 }
 
 // openMergeWordbankDst returns a store.WordbankStore. In dry-run mode it
-// returns a wrapper that drops every Upsert; the caller still sees
+// returns a wrapper that discards proposed writes; the caller still sees
 // per-source stats so they can preview the operation.
 func openMergeWordbankDst(path string, dryRun bool) (store.WordbankStore, error) {
 	st, err := store.OpenSQLiteWordbank(path)
@@ -159,9 +159,23 @@ type readOnlyWordbank struct{ store.WordbankStore }
 
 func (*readOnlyWordbank) Upsert(_ context.Context, _ store.WordbankRow) error { return nil }
 
+func (r *readOnlyWordbank) Update(ctx context.Context, merge func([]store.WordbankRow) ([]store.WordbankRow, error)) error {
+	return r.WordbankStore.Update(ctx, func(rows []store.WordbankRow) ([]store.WordbankRow, error) {
+		_, err := merge(rows)
+		return nil, err
+	})
+}
+
 type readOnlyHistory struct{ store.HistoryStore }
 
 func (*readOnlyHistory) Upsert(_ context.Context, _ store.HistoryRow) error { return nil }
+
+func (r *readOnlyHistory) Update(ctx context.Context, merge func([]store.HistoryRow) ([]store.HistoryRow, error)) error {
+	return r.HistoryStore.Update(ctx, func(rows []store.HistoryRow) ([]store.HistoryRow, error) {
+		_, err := merge(rows)
+		return nil, err
+	})
+}
 
 // silence unused-import warning if the file is ever compiled without main_test.
 var _ = os.Args
