@@ -99,14 +99,16 @@ ondict -init
 
 ### 工作原理
 
-Android 应用通过 [gomobile](https://pkg.go.dev/golang.org/x/mobile/cmd/gomobile) 将完整的 Go 词典服务器内嵌到 APK 中。启动时在本地 `127.0.0.1:1345` 启动 HTTP 服务，并用 WebView 展示与桌面端完全相同的 Web 界面。
+Android 应用通过 [gomobile](https://pkg.go.dev/golang.org/x/mobile/cmd/gomobile) 内嵌 Go 词典引擎。原生控件直接调用 Go 查询和补全，WebView 负责渲染词条。启动时先初始化路径和本地数据库，词典加载则等配置完成后再进行。
 
 ### 词典配置
 
 1. 打开应用，点击 **Import Dict**（或菜单按钮）
 2. 从本地存储选择 `.mdx` 文件
 3. 设置词典类型（如 `LONGMAN/Easy`、`MDX` 等）
-4. 重启应用 — 首次加载新词典时，应用会在后台构建 SQLite 缓存；之后每次启动从 SQLite 加载，启动时间不到一秒
+4. 点击 **Done** 返回查词页。全新安装后首次导入词典，无需重启应用即可查询；应用会在后台构建 SQLite 缓存，供后续启动使用。
+
+词典仍按进程加载一次；已有词典加载完成后再修改词典列表，目前不支持热重载。
 
 ### 数据存储
 

@@ -100,14 +100,16 @@ Download the latest APK from the [Releases page](https://github.com/ChaosNyaruko
 
 ### How it works
 
-The Android app embeds the full Go dictionary server via [gomobile](https://pkg.go.dev/golang.org/x/mobile/cmd/gomobile). On launch it starts a local HTTP server on `127.0.0.1:1345` and displays the web UI in a WebView — the same interface as the desktop web mode.
+The Android app embeds the Go dictionary engine via [gomobile](https://pkg.go.dev/golang.org/x/mobile/cmd/gomobile). Native controls call Go directly for queries and autocomplete; a WebView renders dictionary entries. Paths and local stores are initialized on launch, while dictionary loading waits until setup is complete.
 
 ### Dictionary setup
 
 1. Open the app and tap **Import Dict** (or the menu button)
 2. Select your `.mdx` file from local storage
 3. Set the dictionary type (e.g. `LONGMAN/Easy`, `MDX`)
-4. Restart the app — on first launch with a new dictionary the app builds a SQLite cache in the background; subsequent launches load from SQLite and start in under a second
+4. Tap **Done** to return to search. On a fresh installation, the first imported dictionary loads without restarting the app. A SQLite cache is built in the background for subsequent launches.
+
+Dictionary loading remains once per process; later changes to an already-loaded dictionary set are not hot-reloaded.
 
 ### Data storage
 

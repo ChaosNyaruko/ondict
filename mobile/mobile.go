@@ -27,9 +27,9 @@ import (
 	"github.com/ChaosNyaruko/ondict/wordbank"
 )
 
-// Init initialises paths, loads dictionaries and opens local stores without
-// starting the HTTP server. This is the preferred entry point on Android now
-// that all query/render/complete paths call Go directly.
+// Init initialises paths and opens local stores without loading dictionaries or
+// starting the HTTP server. Call LoadDictionaries after first-time setup has
+// supplied a dictionary configuration.
 //
 // configDir should be the app's private files directory.
 // cacheDir should be the app's cache directory.
@@ -50,12 +50,20 @@ func Init(configDir, cacheDir string) error {
 	log.SetLevel(log.DebugLevel)
 
 	gin.SetMode(gin.ReleaseMode)
-	sources.G.Load(true, false, true)
 
 	if err := ensureSharedStores(); err != nil {
 		return fmt.Errorf("open shared stores: %w", err)
 	}
 	return nil
+}
+
+// LoadDictionaries loads the configured dictionaries once per process.
+// Call Init first, and wait until dictionary setup is complete before calling
+// this: an empty configuration must not consume the one-time load.
+//
+// gomobile-friendly: only primitive types in the signature.
+func LoadDictionaries() error {
+	return sources.G.Load(true, false, true)
 }
 
 // ---------------------------------------------------------------------------

@@ -64,7 +64,8 @@ requests:
 
 ```text
 MainActivity / native controls
-  ├─ Mobile.init(filesDir, cacheDir)       paths, dictionaries, local stores
+  ├─ Mobile.init(filesDir, cacheDir)       paths and local stores
+  ├─ Mobile.loadDictionaries()             once, after dictionary setup
   ├─ Mobile.complete(prefix, limit)        native autocomplete
   ├─ Mobile.queryEntry(word)               QueryMDX(word, "raw")
   │      └─ render.HTMLRender              entry HTML fragment
@@ -78,6 +79,14 @@ MainActivity / native controls
 `MainActivity.buildEntryPage()` wraps the fragment in a minimal document and injects
 the CSS returned by Go. `WebView.loadDataWithBaseURL()` uses
 `https://ondict.local/` as a stable synthetic origin; no server listens there.
+
+Startup has two phases. `Mobile.init()` opens local stores even when no dictionary
+is configured, so word-bank and sync paths remain available. Once that finishes,
+the resumed `MainActivity` calls `Mobile.loadDictionaries()` only if an enabled
+dictionary is configured. Returning from first-time setup triggers this check
+again. Search stays disabled until loading and CSS publication finish.
+This avoids consuming the process-wide `sources.G.Load()` guard with an empty
+configuration; it does not add dictionary hot reload.
 
 The legacy `mobile.StartServer()` and `OndictServerService` remain available, but the
 current activity, query, autocomplete, word-bank, and sync flows use direct gomobile

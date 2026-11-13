@@ -212,21 +212,6 @@ func TestWordbank_Contains_NotPresent(t *testing.T) {
 	assert.False(t, ok)
 }
 
-func TestInit_WithTempDir(t *testing.T) {
-	storeOnce = sync.Once{}
-	storeOpenErr = nil
-	syncWB = nil
-	syncHistory = nil
-
-	dir := t.TempDir()
-	cache := t.TempDir()
-
-	// Init should complete without error.
-	err := Init(dir, cache)
-	// Error is expected since no dicts are loaded, but function should not panic.
-	_ = err
-}
-
 func TestIsSyncTransient_Cases(t *testing.T) {
 	// No HTTP in message → network error → transient.
 	assert.True(t, IsSyncTransient("connection refused"))
