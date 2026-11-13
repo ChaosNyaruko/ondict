@@ -163,23 +163,6 @@ func TestMdxDict_Get(t *testing.T) {
 	assert.Equal(t, "def3", defs[0])
 }
 
-func TestRegisterDictDB(t *testing.T) {
-	// Save and restore G.
-	orig := G
-	d := Dicts{}
-	G = &d
-	defer func() { G = orig }()
-
-	dict := &MdxDict{
-		Type:    "TestType",
-		MdxFile: "test",
-	}
-	err := dict.registerDictDB()
-	assert.NoError(t, err)
-	assert.NotNil(t, dict.MdxDict)
-	assert.Len(t, *G, 1)
-}
-
 func TestMdxDict_Get_Empty(t *testing.T) {
 	mockSearcher := &MockSearcher{results: nil}
 	dict := &MdxDict{

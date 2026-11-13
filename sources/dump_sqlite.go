@@ -3,6 +3,8 @@ package sources
 import (
 	"database/sql"
 	"fmt"
+	"os"
+	"path/filepath"
 
 	"github.com/ChaosNyaruko/ondict/decoder"
 	_ "github.com/ncruces/go-sqlite3/driver"
@@ -13,7 +15,7 @@ import (
 
 const dumpStatusKey = "dump_status"
 
-// IsDumpComplete returns true only when vocab.db exists and was fully written.
+// IsDumpComplete checks completion only; cache reuse also requires matching inputs.
 func IsDumpComplete(dbPath string) bool {
 	db, err := sql.Open("sqlite3", "file:"+dbPath+"?mode=ro")
 	if err != nil {
@@ -26,35 +28,63 @@ func IsDumpComplete(dbPath string) bool {
 }
 
 func DumpMDXFilesToSQLite(dbPath string, mdxPaths []string, limit int, tokenizer string) error {
-	db, err := sql.Open("sqlite3", "file:"+dbPath)
+	c, err := ReadConfig()
+	if err != nil && !os.IsNotExist(err) {
+		return err
+	}
+	inputs, err := newVocabCacheInputs(c, mdxPaths, limit, tokenizer)
+	if err != nil {
+		return err
+	}
+	return dumpVocabCache(dbPath, inputs)
+}
+
+func dumpVocabCache(dbPath string, inputs vocabCacheInputs) error {
+	file, err := os.CreateTemp(filepath.Dir(dbPath), ".vocab-*.db")
+	if err != nil {
+		return err
+	}
+	tempPath := file.Name()
+	defer os.Remove(tempPath)
+	if err := file.Close(); err != nil {
+		return err
+	}
+	db, err := sql.Open("sqlite3", "file:"+tempPath)
 	if err != nil {
 		return fmt.Errorf("open db err: %v", err)
 	}
 	defer db.Close()
 
-	if err := db.Ping(); err != nil {
+	if err := setDumpStatus(db, "in_progress"); err != nil {
 		return err
 	}
 	if err := resetVocabTable(db); err != nil {
 		return err
 	}
-	// Mark in-progress so a crash leaves the db in a detectable incomplete state.
-	if err := setDumpStatus(db, "in_progress"); err != nil {
-		return err
-	}
-	for _, mdxPath := range mdxPaths {
-		if err := dumpSingleMDXToSQLite(db, mdxPath, limit); err != nil {
+	for _, source := range inputs.Sources {
+		if err := dumpSingleMDXToSQLite(db, source.Path, inputs.Limit); err != nil {
 			return err
 		}
 	}
-	if err := BuildDefinitionSearchIndex(db, tokenizer); err != nil {
+	if err := BuildDefinitionSearchIndex(db, inputs.Tokenizer); err != nil {
 		return fmt.Errorf("build definition search index: %v", err)
 	}
-	// Only mark done after everything (including FTS index) succeeded.
+	if err := inputs.stillCurrent(); err != nil {
+		return err
+	}
+	if _, err := db.Exec(`INSERT INTO search_meta(key, value) VALUES(?, ?)
+		ON CONFLICT(key) DO UPDATE SET value=excluded.value`,
+		vocabCacheInputsKey, inputs.fingerprint()); err != nil {
+		return err
+	}
 	if err := setDumpStatus(db, "done"); err != nil {
 		return err
 	}
-	return nil
+	if err := db.Close(); err != nil {
+		return err
+	}
+	// Readers see either the previous complete cache or the new complete cache.
+	return os.Rename(tempPath, dbPath)
 }
 
 func setDumpStatus(db *sql.DB, status string) error {
@@ -115,8 +145,8 @@ func dumpSingleMDXToSQLite(db *sql.DB, mdxPath string, limit int) error {
 	for k, vs := range words {
 		for _, v := range vs {
 			if _, err := stmt.Exec(k, mdxPath, v, extractVisibleText(v)); err != nil {
-				log.Errorf("insert word %v, err: %v", k, err)
-				continue
+				_ = tx.Rollback()
+				return fmt.Errorf("insert word %q: %w", k, err)
 			}
 		}
 		_ = bar.Add(1)

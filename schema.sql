@@ -78,9 +78,17 @@ CREATE INDEX IF NOT EXISTS i_words_server_seen_at  ON words(server_seen_at);
 -- not part of user state, not synced).
 -- ---------------------------------------------------------------------------
 CREATE TABLE IF NOT EXISTS vocab (
-    word TEXT NOT NULL,
+    word TEXT NOT NULL COLLATE NOCASE,
     src  TEXT NOT NULL DEFAULT "",
-    def  TEXT NOT NULL DEFAULT ""
+    def  TEXT NOT NULL DEFAULT "",
+    def_text TEXT NOT NULL DEFAULT ""
 );
 
-CREATE UNIQUE INDEX IF NOT EXISTS i_word_src ON vocab(word, src);
+-- vocab_fts is generated with the configured tokenizer.
+-- Metadata keys: dump_status, definition_tokenizer, vocab_cache_inputs.
+-- vocab_cache_inputs stores a versioned JSON snapshot of configuration,
+-- ordered absolute MDX paths/content hashes, tokenizer and export limit.
+CREATE TABLE IF NOT EXISTS search_meta (
+    key TEXT PRIMARY KEY,
+    value TEXT NOT NULL
+);

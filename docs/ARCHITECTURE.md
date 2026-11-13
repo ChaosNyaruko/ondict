@@ -23,6 +23,27 @@ rendered entry fragment. Kotlin wraps that fragment in a minimal document with
 the dictionary CSS and loads it into an entry-only `WebView`; search, navigation,
 word bank, import, and sync remain native views.
 
+### Derived dictionary cache identity
+
+`sources/vocab_cache.go` describes the inputs in `search_meta.vocab_cache_inputs`:
+cache format version, normalized configuration (including ordered dictionaries,
+enabled flags and rendering types), ordered absolute MDX paths with SHA-256 content
+hashes, export limit and FTS tokenizer. `dump_status=done` alone is not enough to
+reuse a cache. A limited export cannot stand in for a full dictionary.
+
+Startup validates this snapshot before choosing SQLite. Obsolete data is removed
+before serving requests so disabled dictionaries cannot leak through headword,
+completion or definition search. Cache-backed dictionaries retain their configured
+order and type, and filter rows by their source path. JSON overrides bypass the
+MDX-only exporter; CSS and MDD resources are loaded separately on each startup.
+
+The writer builds a temporary database beside the destination, rechecks the input
+snapshot, closes the database, then atomically renames it into place. Failed or
+superseded builds never publish a completion marker over the previous cache.
+Old caches without identity metadata rebuild once. This costs sequential source
+file reads for hashing, but detects replacements even when size and mtime match.
+This is startup validation, not live dictionary reloading.
+
 ---
 
 ## MDX Custom URL Schemes

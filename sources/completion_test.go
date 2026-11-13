@@ -73,7 +73,7 @@ func TestReadConfig_ValidJSON(t *testing.T) {
 	defer util.SetPaths("", "")
 
 	data, _ := json.Marshal(Config{
-		Dicts: []DictConfig{{Name: "MyDict", Type: "Online"}},
+		Dicts:  []DictConfig{{Name: "MyDict", Type: "Online"}},
 		Search: SearchConfig{DefinitionIndex: DefinitionIndexConfig{Tokenizer: "ascii"}},
 	})
 	require.NoError(t, os.WriteFile(filepath.Join(dir, "config.json"), data, 0o644))
@@ -210,12 +210,6 @@ func TestComplete_DefaultLimit(t *testing.T) {
 	defer setupG(t, words)()
 	result := Complete("apple", CompletionPrefix, 0) // 0 ⇒ default 10
 	assert.LessOrEqual(t, len(result), 10)
-}
-
-func TestAllWords(t *testing.T) {
-	defer setupG(t, map[string]string{"dog": "d", "cat": "c"})()
-	words := allWords()
-	assert.ElementsMatch(t, []string{"dog", "cat"}, words)
 }
 
 func TestDBDict_Complete_Prefix(t *testing.T) {

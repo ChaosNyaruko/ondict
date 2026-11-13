@@ -71,6 +71,13 @@ There are some similar products. They are all mature products, but may not suit 
 - When `vocab.db` is built, offline definitions can also be searched by keyword through SQLite FTS.
 - **Android app** — a native APK that runs the full dictionary server on-device. Import your MDX files directly on the phone; the app auto-builds a SQLite cache so subsequent launches are fast.
 
+`vocab.db` is a derived cache, not a replacement for the source MDX files. At startup,
+Ondict verifies the configured dictionary order/types, tokenizer and MDX content hashes.
+Changed inputs or legacy caches without identity metadata trigger a rebuild; only a
+complete build replaces the cache. SHA-256 verification adds one sequential read of
+each enabled MDX at startup. Changes take effect after restarting the process, not
+through hot reload; definition search is unavailable until rebuilding finishes.
+
 # Installation
 ## Build from source(Recommended)
 ```console
