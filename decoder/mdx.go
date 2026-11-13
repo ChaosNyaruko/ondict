@@ -683,6 +683,14 @@ func (m *MDict) DumpData() error {
 	if m.t != ".mdd" {
 		return fmt.Errorf("The dict should be the MDD file, not %v", m.t)
 	}
+	// Keep all filesystem operations confined to the cache, including when
+	// an existing path component is a symlink.
+	root, err := os.OpenRoot(util.TmpDir())
+	if err != nil {
+		return fmt.Errorf("open MDD extraction directory: %w", err)
+	}
+	defer root.Close()
+
 	bar := progressbar.NewOptions(m.numEntries,
 		progressbar.OptionSetWriter(os.Stderr),
 		progressbar.OptionSetDescription(fmt.Sprintf("dumping mdd entries [%s%s]", m.header.Title, m.t)),
@@ -706,18 +714,13 @@ func (m *MDict) DumpData() error {
 			fname = strings.ReplaceAll(fname, "\\", "/")
 			log.Tracef("fname: %q, %q", fname, filepath.Dir(fname))
 		}
-		path := filepath.Join(util.TmpDir(), filepath.Dir(fname))
-		if err := os.MkdirAll(path, 0o755); err != nil {
-			log.Fatalf("make dir for %v err: %v", path, err)
+		if err := root.MkdirAll(filepath.Dir(fname), 0o755); err != nil {
+			return fmt.Errorf("create directory for MDD resource %q: %w", fname, err)
 		}
-		fname = filepath.Join(util.TmpDir(), fname)
-		if file, err := os.Create(fname); err != nil {
-			log.Fatalf("open %v err: %v", fname, err)
-		} else {
-			n, err := file.Write(m.ReadAtIndex(i))
-			log.Tracef("DumpData [%d] to file: %v, n: %v, err: %v", i, fname, n, err)
-			file.Close()
+		if err := root.WriteFile(fname, m.ReadAtIndex(i), 0o666); err != nil {
+			return fmt.Errorf("write MDD resource %q: %w", fname, err)
 		}
+		log.Tracef("DumpData [%d] to file: %v", i, fname)
 
 		total += 1
 		bar.Add(1)

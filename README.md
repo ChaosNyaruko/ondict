@@ -142,6 +142,8 @@ dumpdict -f path/to/dict.mdd
 ```
 When you pass an MDX file, `dumpdict` also dumps a same-name `.mdd` file next to it if one exists. Directory mode scans for both `.mdx` and `.mdd` files.
 
+MDD extraction is confined to the cache directory. Paths or symlinks that escape it are rejected with an error; resources extracted before an error are not rolled back.
+
 # Usage
 ## Help
 ```console
