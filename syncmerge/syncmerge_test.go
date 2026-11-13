@@ -218,6 +218,116 @@ func TestMergeWordbank_IsIdempotent(t *testing.T) {
 	require.Equal(t, 1, second.Unchanged, "second merge must be a pure no-op")
 }
 
+func TestMergeWordbankCaseVariantsRespectLWW(t *testing.T) {
+	ctx := context.Background()
+	dst := openTempWordbank(t, "destination.db")
+	src := openTempWordbank(t, "source.db")
+	deleted := store.WordbankRow{
+		Word: "Apple", CreateTime: "2024-06-01T00:00:00Z",
+		UpdateTime: "2024-12-01T00:00:00Z", DeletedAt: "2024-12-01T00:00:00Z",
+	}
+	incoming := store.WordbankRow{
+		Word: "apple", CreateTime: "2024-01-01T00:00:00Z", UpdateTime: "2024-07-01T00:00:00Z",
+	}
+	require.NoError(t, dst.Upsert(ctx, deleted))
+	require.NoError(t, src.Upsert(ctx, incoming))
+
+	stats, err := MergeWordbank(ctx, dst, src)
+	require.NoError(t, err)
+	require.Zero(t, stats.Inserted)
+	rows, err := dst.ListSince(ctx, time.Time{})
+	require.NoError(t, err)
+	require.Len(t, rows, 1)
+	require.Equal(t, deleted.DeletedAt, rows[0].DeletedAt, "older case variant must not resurrect a tombstone")
+	require.Equal(t, deleted.UpdateTime, rows[0].UpdateTime)
+	require.Equal(t, incoming.CreateTime, rows[0].CreateTime, "earliest creation must still be preserved")
+
+	// A genuinely newer re-add must win, without changing the stored spelling.
+	incoming.UpdateTime = "2025-01-01T00:00:00Z"
+	require.NoError(t, src.Upsert(ctx, incoming))
+	_, err = MergeWordbank(ctx, dst, src)
+	require.NoError(t, err)
+	rows, err = dst.ListSince(ctx, time.Time{})
+	require.NoError(t, err)
+	require.Len(t, rows, 1)
+	require.Empty(t, rows[0].DeletedAt)
+	require.Equal(t, incoming.UpdateTime, rows[0].UpdateTime)
+	require.Equal(t, "Apple", rows[0].Word)
+
+	// Casing alone must not trigger another write on subsequent syncs.
+	stats, err = MergeWordbank(ctx, dst, src)
+	require.NoError(t, err)
+	require.Equal(t, Stats{Unchanged: 1}, stats)
+	again, err := dst.ListSince(ctx, time.Time{})
+	require.NoError(t, err)
+	require.Equal(t, rows, again)
+}
+
+func TestMergeWordbankKeepsDistinctUnicodeWords(t *testing.T) {
+	ctx := context.Background()
+	dst := openTempWordbank(t, "destination.db")
+	src := openTempWordbank(t, "source.db")
+	deleted := store.WordbankRow{
+		Word: "ÄPFEL", CreateTime: "2024-01-01T00:00:00Z",
+		UpdateTime: "2024-12-01T00:00:00Z", DeletedAt: "2024-12-01T00:00:00Z",
+	}
+	require.NoError(t, dst.Upsert(ctx, deleted))
+	for _, word := range []string{"Äpfel", "äpfel"} {
+		require.NoError(t, src.Upsert(ctx, store.WordbankRow{
+			Word: word, CreateTime: deleted.CreateTime, UpdateTime: "2024-06-01T00:00:00Z",
+		}))
+	}
+	_, err := MergeWordbank(ctx, dst, src)
+	require.NoError(t, err)
+	rows, err := dst.ListSince(ctx, time.Time{})
+	require.NoError(t, err)
+	require.Len(t, rows, 2)
+	byWord := make(map[string]store.WordbankRow, len(rows))
+	for _, row := range rows {
+		byWord[row.Word] = row
+	}
+	require.Contains(t, byWord, "ÄPFEL")
+	require.Contains(t, byWord, "äpfel")
+	require.Equal(t, deleted.DeletedAt, byWord["ÄPFEL"].DeletedAt)
+	require.Empty(t, byWord["äpfel"].DeletedAt)
+}
+
+func TestMergeWordbankEmbeddedNULIdentity(t *testing.T) {
+	for _, tc := range []struct {
+		name       string
+		sourceWord string
+		wantRows   int
+	}{
+		{name: "equal length ignores suffix after NUL", sourceWord: "apple\x00y", wantRows: 1},
+		{name: "different length remains distinct", sourceWord: "apple\x00yy", wantRows: 2},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			ctx := context.Background()
+			dst := openTempWordbank(t, "destination.db")
+			src := openTempWordbank(t, "source.db")
+			deleted := store.WordbankRow{
+				Word: "Apple\x00x", CreateTime: "2024-01-01T00:00:00Z",
+				UpdateTime: "2024-12-01T00:00:00Z", DeletedAt: "2024-12-01T00:00:00Z",
+			}
+			require.NoError(t, dst.Upsert(ctx, deleted))
+			require.NoError(t, src.Upsert(ctx, store.WordbankRow{
+				Word: tc.sourceWord, CreateTime: deleted.CreateTime, UpdateTime: "2024-06-01T00:00:00Z",
+			}))
+			_, err := MergeWordbank(ctx, dst, src)
+			require.NoError(t, err)
+			rows, err := dst.ListSince(ctx, time.Time{})
+			require.NoError(t, err)
+			require.Len(t, rows, tc.wantRows)
+			byWord := make(map[string]store.WordbankRow, len(rows))
+			for _, row := range rows {
+				byWord[row.Word] = row
+			}
+			require.Contains(t, byWord, deleted.Word)
+			require.Equal(t, deleted.DeletedAt, byWord[deleted.Word].DeletedAt)
+		})
+	}
+}
+
 func TestMergeHistory_CountIsMAX_NotSUM(t *testing.T) {
 	ctx := context.Background()
 	dst := openTempHistory(t, "dst.db")

@@ -190,6 +190,8 @@ ondict merge history  --dst merged.db src1.db src2.db [--dry-run]
 
 对于 history，合并后的 `count` 取各来源的 `MAX`（幂等：重复合并同一个源不会出现重复计数）。
 
+Wordbank合并遵循SQLite的`NOCASE`规则：`Apple`和`apple`等ASCII大小写变体视为同一个词，非ASCII大小写变体仍分别保留。已有记录保留目标库的原始拼写；history中的单词身份仍区分大小写。
+
 每个来源到目标库的合并都在一个SQLite写事务内完成，包括冲突判定，避免并发同步或本地写入使合并快照过期。失败时会回滚该来源的整批写入；不同源文件以及wordbank/history两个数据库之间仍是独立事务。
 
 完整的设计依据见 [`docs/adr/0001-wordbank-history-sync.md`](docs/adr/0001-wordbank-history-sync.md)。

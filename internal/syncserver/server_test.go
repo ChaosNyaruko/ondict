@@ -155,6 +155,30 @@ func TestSyncServer_TombstonePropagatesViaPushPull(t *testing.T) {
 	require.Equal(t, "2024-12-01T00:00:00Z", pull.Items[0].DeletedAt)
 }
 
+func TestSyncServerWordbankCaseVariantsInOnePush(t *testing.T) {
+	_, r := newTestServer(t)
+	push := wordbankPushRequest{Items: []wordbankItem{
+		{Word: "Apple", CreateTime: "2024-01-01T00:00:00Z", UpdateTime: "2024-12-01T00:00:00Z", DeletedAt: "2024-12-01T00:00:00Z"},
+		{Word: "APPLE", CreateTime: "2024-01-01T00:00:00Z", UpdateTime: "2025-01-01T00:00:00Z", DeletedAt: "2025-01-01T00:00:00Z"},
+		{Word: "apple", CreateTime: "2024-01-01T00:00:00Z", UpdateTime: "2024-06-01T00:00:00Z"},
+	}}
+	w := doJSON(t, r, "POST", "/sync/v1/wordbank/push", "alice", "s3cret", push)
+	require.Equal(t, http.StatusOK, w.Code)
+	w = doJSON(t, r, "POST", "/sync/v1/wordbank/pull", "alice", "s3cret", pullRequest{})
+	require.Equal(t, http.StatusOK, w.Code)
+	var pull wordbankPullResponse
+	require.NoError(t, json.Unmarshal(w.Body.Bytes(), &pull))
+	require.Len(t, pull.Items, 1)
+	require.Equal(t, "Apple", pull.Items[0].Word)
+	require.Equal(t, "2025-01-01T00:00:00Z", pull.Items[0].DeletedAt)
+
+	w = doJSON(t, r, "POST", "/sync/v1/wordbank/push", "alice", "s3cret", push)
+	require.Equal(t, http.StatusOK, w.Code)
+	var repeated wordbankPushResponse
+	require.NoError(t, json.Unmarshal(w.Body.Bytes(), &repeated))
+	require.Zero(t, repeated.Applied, "replaying the case-variant batch must not write again")
+}
+
 func TestSyncServer_PerUserIsolation(t *testing.T) {
 	srv, err := New(Config{
 		DataDir:  filepath.Join(t.TempDir(), "sync"),

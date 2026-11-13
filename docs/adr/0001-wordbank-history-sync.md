@@ -61,6 +61,7 @@ Merge engine (pure functions over the interfaces)     — pkg `syncmerge/`
   - (c) Content-addressable storage (Git/IPFS-style hash trees). **Rejected** — fancy machinery for a single-table, ~few-thousand-row dataset; overkill.
   - (d) CRDT library (e.g. automerge). **Rejected for v1** — unnecessary complexity given a single user across devices, low write rate, and a clear authoritative server.
 - **Rationale.** Both schemas already carry `update_time`, the dataset is tiny, and an upsert per row is trivial to implement and test.
+- **Row identity.** Wordbank merges match the SQLite `words.word COLLATE NOCASE` primary key, folding only ASCII A–Z rather than Unicode case-folding. The merge key also mirrors SQLite's embedded-NUL behavior: content comparison stops at NUL, but byte length still distinguishes strings. The original destination spelling is retained, matching the existing UPSERT; spelling differences alone must not cause repeated writes. History retains its case-sensitive identity.
 - **Limitations.** Last-writer-wins loses information when two devices edit the same word offline. Acceptable for v1 — the lost edit is just a metadata refresh; the word itself stays.
 - **Revisit when.** Multi-writer real-time editing matters, or we want guaranteed lossless merges → consider CRDT.
 

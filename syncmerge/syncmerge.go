@@ -22,6 +22,7 @@ package syncmerge
 
 import (
 	"context"
+	"strings"
 	"time"
 
 	"github.com/ChaosNyaruko/ondict/store"
@@ -67,11 +68,12 @@ func MergeWordbank(ctx context.Context, dst, src store.WordbankStore) (Stats, er
 	err = dst.Update(ctx, func(dstRows []store.WordbankRow) ([]store.WordbankRow, error) {
 		dstByWord := make(map[string]store.WordbankRow, len(dstRows))
 		for _, r := range dstRows {
-			dstByWord[r.Word] = r
+			dstByWord[wordbankKey(r.Word)] = r
 		}
 		var writes []store.WordbankRow
 		for _, in := range srcRows {
-			existing, present := dstByWord[in.Word]
+			key := wordbankKey(in.Word)
+			existing, present := dstByWord[key]
 			merged, action := mergeWordbankRow(existing, present, in)
 			switch action {
 			case actionInsert:
@@ -89,7 +91,7 @@ func MergeWordbank(ctx context.Context, dst, src store.WordbankStore) (Stats, er
 				continue
 			}
 			writes = append(writes, merged)
-			dstByWord[in.Word] = merged
+			dstByWord[key] = merged
 		}
 		return writes, nil
 	})
@@ -154,11 +156,44 @@ const (
 	actionUpdate
 )
 
+// wordbankKey matches SQLite's built-in NOCASE identity: fold ASCII A-Z
+// only. At NUL, SQLite stops comparing content but still compares byte
+// lengths; zeroing the remaining bytes preserves that distinction.
+func wordbankKey(word string) string {
+	for i := 0; i < len(word); i++ {
+		c := word[i]
+		if c != 0 && (c < 'A' || c > 'Z') {
+			continue
+		}
+		var key strings.Builder
+		key.Grow(len(word))
+		key.WriteString(word[:i])
+		terminated := false
+		for ; i < len(word); i++ {
+			c = word[i]
+			terminated = terminated || c == 0
+			switch {
+			case terminated:
+				key.WriteByte(0)
+			case c >= 'A' && c <= 'Z':
+				key.WriteByte(c + ('a' - 'A'))
+			default:
+				key.WriteByte(c)
+			}
+		}
+		return key.String()
+	}
+	return word
+}
+
 func mergeWordbankRow(existing store.WordbankRow, present bool, in store.WordbankRow) (store.WordbankRow, action) {
 	if !present {
 		return in, actionInsert
 	}
 	merged := pickWordbankWinner(existing, in)
+	// SQLite's conflict update preserves the destination's spelling.
+	// Mirror that here so casing alone cannot cause endless updates.
+	merged.Word = existing.Word
 	merged.CreateTime = minTimeStr(existing.CreateTime, in.CreateTime)
 	if wordbankRowEqual(existing, merged) {
 		return merged, actionNoop
