@@ -1,6 +1,7 @@
 package main
 
 import (
+	"context"
 	"database/sql"
 	"net"
 	"net/http"
@@ -11,10 +12,11 @@ import (
 	"testing"
 	"time"
 
-	"github.com/gin-gonic/gin"
 	"github.com/ChaosNyaruko/ondict/history"
 	"github.com/ChaosNyaruko/ondict/sources"
+	"github.com/ChaosNyaruko/ondict/store"
 	"github.com/ChaosNyaruko/ondict/wordbank"
+	"github.com/gin-gonic/gin"
 	_ "github.com/ncruces/go-sqlite3/driver"
 	_ "github.com/ncruces/go-sqlite3/embed"
 	"github.com/stretchr/testify/require"
@@ -276,30 +278,50 @@ func TestProcessLogin_ValidCredentials(t *testing.T) {
 	require.Equal(t, "/auth", rec.Header().Get("Location"))
 }
 
-func TestAuthRoute_Unauthenticated(t *testing.T) {
-	t.Setenv("HOME", t.TempDir())
-	his = nil
+func TestAuthRouteProtectsHistory(t *testing.T) {
+	tmp := t.TempDir()
+	t.Setenv("HOME", tmp)
+	st, err := store.OpenSQLiteHistory(filepath.Join(tmp, "history.db"))
+	require.NoError(t, err)
+	history.SetStore(st)
+	previousHistory := his
+	his = history.NewHistory(history.NewSqlite3Writer())
+	t.Cleanup(func() {
+		his = previousHistory
+		history.SetStore(nil)
+		_ = st.Close()
+	})
+	const privateWord = "private-auth-review-marker"
+	require.NoError(t, st.Append(context.Background(), privateWord))
 	proxy := NewProxy()
+	const reviewURL = "/auth?days_ago=1&count=1"
 
-	req := httptest.NewRequest(http.MethodGet, "/auth", nil)
+	// A redirect status alone is insufficient: the protected handler used
+	// to append history to the 302 response body after auth returned.
+	req := httptest.NewRequest(http.MethodGet, reviewURL, nil)
 	rec := httptest.NewRecorder()
 	proxy.e.ServeHTTP(rec, req)
-
-	// Unauthenticated → redirect to /login
 	require.Equal(t, http.StatusFound, rec.Code)
 	require.Equal(t, "/login", rec.Header().Get("Location"))
-}
+	require.NotContains(t, rec.Body.String(), privateWord)
 
-func TestReviewHandler_NoParams(t *testing.T) {
-	t.Setenv("HOME", t.TempDir())
-	his = nil
-	proxy := NewProxy()
+	// Exercise the real login/session path so the fix cannot simply block
+	// all requests to the protected handler.
+	loginReq := httptest.NewRequest(http.MethodPost, "/login",
+		strings.NewReader("username=user&password=password"))
+	loginReq.Header.Set("Content-Type", "application/x-www-form-urlencoded")
+	login := httptest.NewRecorder()
+	proxy.e.ServeHTTP(login, loginReq)
+	require.Equal(t, http.StatusFound, login.Code)
 
-	req := httptest.NewRequest(http.MethodGet, "/auth", nil)
-	rec := httptest.NewRecorder()
+	req = httptest.NewRequest(http.MethodGet, reviewURL, nil)
+	for _, cookie := range login.Result().Cookies() {
+		req.AddCookie(cookie)
+	}
+	rec = httptest.NewRecorder()
 	proxy.e.ServeHTTP(rec, req)
-	// Unauthenticated → redirected
-	require.Equal(t, http.StatusFound, rec.Code)
+	require.Equal(t, http.StatusOK, rec.Code)
+	require.Contains(t, rec.Body.String(), privateWord)
 }
 
 func TestQuery_MDX(t *testing.T) {
@@ -399,21 +421,6 @@ func TestAutoNetworkAddressPosix_NoID(t *testing.T) {
 	network, addr := autoNetworkAddressPosix("/usr/local/bin/ondict", "")
 	require.Equal(t, "unix", network)
 	require.Contains(t, addr, "ondict")
-}
-
-func TestReviewHandler_WithParams(t *testing.T) {
-	t.Setenv("HOME", t.TempDir())
-	his = history.NewHistory(history.NewSqlite3Writer())
-	defer func() { his = nil }()
-	proxy := NewProxy()
-
-	// With query params → reviewHandler calls his.Review and returns text.
-	req := httptest.NewRequest(http.MethodGet, "/auth?days_ago=7", nil)
-	rec := httptest.NewRecorder()
-	proxy.e.ServeHTTP(rec, req)
-	// Unauthenticated → redirect; that's OK, auth layer runs first.
-	// Just verify no panic and we get a sensible status.
-	require.True(t, rec.Code == http.StatusFound || rec.Code == http.StatusOK)
 }
 
 func TestIdleResetMiddleware(t *testing.T) {
@@ -519,17 +526,6 @@ func TestStartRemoteDefault_ValidBinary(t *testing.T) {
 	// Use "true" which exists on all POSIX systems and exits 0 immediately.
 	err := startRemoteDefault("/usr/bin/true", nil)
 	require.NoError(t, err)
-}
-
-func TestAuthMiddleware_NoSession(t *testing.T) {
-	t.Setenv("HOME", t.TempDir())
-	// NewProxy sets up session store; unauthenticated request should redirect.
-	p := NewProxy()
-	req := httptest.NewRequest(http.MethodGet, "/auth", nil)
-	rec := httptest.NewRecorder()
-	p.e.ServeHTTP(rec, req)
-	require.Equal(t, http.StatusFound, rec.Code)
-	require.Equal(t, "/login", rec.Header().Get("Location"))
 }
 
 func TestStartRemotePosix_InvalidBinary(t *testing.T) {

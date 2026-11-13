@@ -181,6 +181,8 @@ The HTML server also includes a dedicated Word Bank page at `/words`.
 Use the buttons on entry pages or definition search result cards to save words you want to learn, then open `/words` to review, revisit, or remove them.
 Word Bank is stored separately from normal query history in the Ondict config directory.
 
+The `/auth` history-review endpoint requires a login session from `/login`; unauthenticated requests redirect without returning history. This is not server-wide authentication. The built-in login credentials and cookie signing key are fixed in source, so keep the server private or enforce independent authentication at a reverse proxy before exposing it remotely.
+
 ### Merging databases (offline)
 
 If you have multiple `wordbank.db` / `history.db` files from different machines (laptop + desktop, old phone + new phone), the `ondict merge` subcommand folds them into one with conflict resolution by `update_time` (last-writer-wins) and a per-row tombstone for deletions:
