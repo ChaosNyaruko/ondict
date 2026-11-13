@@ -188,6 +188,10 @@ ondict merge wordbank --dst merged.db src1.db src2.db src3.db
 ondict merge history  --dst merged.db src1.db src2.db [--dry-run]
 ```
 
+选项可以放在源文件路径之前、之间或之后。`--dry-run`只预览合并，不应用行数据变更；`--dry-run=false`会执行合并。对于以`-`开头的源文件路径，请在它们之前使用`--`终止选项解析。
+
+dry-run仍会打开数据库，并可能执行建库或schema迁移，因此不是严格只读操作。
+
 对于 history，合并后的 `count` 取各来源的 `MAX`（幂等：重复合并同一个源不会出现重复计数）。
 
 Wordbank合并遵循SQLite的`NOCASE`规则：`Apple`和`apple`等ASCII大小写变体视为同一个词，非ASCII大小写变体仍分别保留。已有记录保留目标库的原始拼写；history中的单词身份仍区分大小写。

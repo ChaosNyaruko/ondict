@@ -190,6 +190,10 @@ ondict merge wordbank --dst merged.db src1.db src2.db src3.db
 ondict merge history  --dst merged.db src1.db src2.db [--dry-run]
 ```
 
+Options may appear before, between, or after source paths. `--dry-run` previews the merge without applying row changes; `--dry-run=false` applies them. Use `--` before source paths that begin with `-`.
+
+Dry-run still opens databases and may initialize or migrate their schemas; it is not a strictly read-only operation.
+
 For history, the merged `count` is `MAX` across sources (idempotent: re-merging the same source twice is a no-op).
 
 Wordbank merges use SQLite's `NOCASE` identity: ASCII case variants such as `Apple` and `apple` share one entry, while non-ASCII case variants remain distinct. Existing entries keep the destination's spelling; history word identity remains case-sensitive.

@@ -143,6 +143,8 @@ Merge engine (pure functions over the interfaces)     — pkg `syncmerge/`
   ondict merge wordbank --dst out.db src1.db src2.db [--dry-run]
   ondict merge history  --dst out.db src1.db src2.db [--dry-run]
   ```
+- **Option parsing.** Merge options may be interspersed with source paths. Names and values are validated before any database is opened; `--` terminates option parsing so subsequent tokens are literal source paths. Boolean values use the standard Go flag syntax, such as `--dry-run=false`.
+- **Dry-run boundary.** Dry-run discards proposed row writes, but retains the existing database open/initialization/migration behavior; it is not a read-only database inspection mode.
 - **Revisit when.** The main binary becomes too large or merge gains heavy deps the server shouldn't carry.
 
 ### D9 — Mobile history: re-enable on Android
