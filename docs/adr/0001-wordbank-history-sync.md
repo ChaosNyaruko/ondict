@@ -149,8 +149,8 @@ Merge engine (pure functions over the interfaces)     — pkg `syncmerge/`
 
 ### D9 — Mobile history: re-enable on Android
 
-- **Problem.** `mobile/mobile.go:63` currently passes `History: nil` ("no history recording on mobile"). With sync, mobile should record so its history shows up on desktop.
-- **Chosen.** Re-enable the SQLite history writer on Android once the schema migration (Phase 1) lands.
+- **Problem.** Mobile history must be recorded for sync to propagate queries to desktop. Enabling history in the legacy HTTP server alone is insufficient: Android's native `QueryEntry` path bypasses those handlers.
+- **Chosen.** Both HTTP queries and native `QueryEntry` use the SQLite history writer backed by the shared store installed by `ensureSharedStores`. Record each non-blank query before lookup, including misses; autocomplete and resource access do not record history. History write failures must not prevent lookup.
 - **Limitations.** Slight write amplification on every query. Acceptable.
 - **Revisit when.** Privacy concerns or storage pressure surface.
 

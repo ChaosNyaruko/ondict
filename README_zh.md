@@ -232,7 +232,7 @@ ondict sync --base-url https://sync.example.com --loop 10m \
             --gc-tombstones-after 2160h                              # 常驻，每 10 分钟同步，墓碑保留 90 天
 ```
 
-Android 端：在 Activity 里调用 `mobile.ConfigureSync(baseURL, user, pass)` 然后 `mobile.Sync()` 即可。本次起 Android 端会记录自身查询历史，所以也会同步到上游。
+Android 端：在 Activity 里调用 `mobile.ConfigureSync(baseURL, user, pass)` 然后 `mobile.Sync()` 即可。原生 `mobile.QueryEntry()` 会把每次非空白查询（包括未命中）记录到共享 SQLite 历史库，查询次数和时间可同步到上游。自动补全和资源请求不记录历史；历史写入失败不影响查词。
 
 完整的部署 / 迁移指南（含"把现有 `~/.config/ondict/{wordbank,history}.db`
 转成 sync 用户库"的步骤）见

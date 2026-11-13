@@ -236,7 +236,7 @@ ondict sync --base-url https://sync.example.com --loop 10m \
             --gc-tombstones-after 2160h                              # daemon, 90-day tombstone GC
 ```
 
-Mobile (Android): `mobile.ConfigureSync(baseURL, user, pass)` followed by `mobile.Sync()` from your Activity. The Android app records its own query history starting with this release, so it propagates upstream too.
+Mobile (Android): `mobile.ConfigureSync(baseURL, user, pass)` followed by `mobile.Sync()` from your Activity. Native `mobile.QueryEntry()` records each non-blank lookup in the shared SQLite history store, including misses, so query counts and timestamps propagate upstream. Autocomplete and resource requests do not record history; history write failures do not block lookup.
 
 For the full deployment / migration guide (including how to convert an existing
 `~/.config/ondict/{wordbank,history}.db` into a sync user library), see

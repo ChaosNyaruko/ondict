@@ -18,8 +18,9 @@ The server renders MDX entry HTML by:
 4. Embedding the result inside the `<article class="entry-card">` in `dict.html`.
 
 Android reuses the lookup and `render/HTMLRender` layers, but not the HTTP page
-shell. `mobile.QueryEntry()` requests the `raw` link format and returns only the
-rendered entry fragment. Kotlin wraps that fragment in a minimal document with
+shell. `mobile.QueryEntry()` records each non-blank query (including misses) in
+the shared SQLite history store, requests the `raw` link format, and returns only
+the rendered entry fragment. Kotlin wraps that fragment in a minimal document with
 the dictionary CSS and loads it into an entry-only `WebView`; search, navigation,
 word bank, import, and sync remain native views.
 

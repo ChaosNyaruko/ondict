@@ -1,9 +1,17 @@
 package mobile
 
 import (
+	"context"
+	"os"
+	"path/filepath"
 	"sync"
 	"testing"
+	"time"
 
+	"github.com/ChaosNyaruko/ondict/history"
+	"github.com/ChaosNyaruko/ondict/sources"
+	"github.com/ChaosNyaruko/ondict/util"
+	"github.com/ChaosNyaruko/ondict/wordbank"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 )
@@ -78,10 +86,59 @@ func TestComplete_Empty(t *testing.T) {
 	assert.True(t, out == "null" || out == "[]", "got: %s", out)
 }
 
-func TestQueryEntry_Empty(t *testing.T) {
-	// No dicts loaded; QueryEntry should return "".
-	out := QueryEntry("apple")
-	assert.IsType(t, "", out)
+func TestQueryEntryRecordsHistoryInSharedStore(t *testing.T) {
+	configDir, cacheDir := t.TempDir(), t.TempDir()
+	util.SetPaths(configDir, cacheDir)
+	previousDicts := sources.G
+	sources.G = &sources.Dicts{}
+	storeOnce = sync.Once{}
+	storeOpenErr = nil
+	syncWB, syncHistory = nil, nil
+	t.Cleanup(func() {
+		history.SetStore(nil)
+		wordbank.SetStore(nil)
+		if syncWB != nil {
+			_ = syncWB.Close()
+		}
+		if syncHistory != nil {
+			_ = syncHistory.Close()
+		}
+		syncWB, syncHistory = nil, nil
+		storeOnce = sync.Once{}
+		storeOpenErr = nil
+		sources.G = previousDicts
+		util.SetPaths("", "")
+	})
+	require.NoError(t, ensureSharedStores())
+	require.NoError(t, os.MkdirAll(util.DictsPath(), 0o700))
+	require.NoError(t, os.WriteFile(filepath.Join(configDir, "config.json"),
+		[]byte(`{"dicts":[{"name":"test","type":"LONGMAN/Easy"}]}`), 0o600))
+	require.NoError(t, os.WriteFile(filepath.Join(util.DictsPath(), "test.json"),
+		[]byte(`{"doctor":"<p>heals people</p><a href=\"entry://nurse\">nurse</a>","nurse":"provides care"}`), 0o600))
+	require.NoError(t, sources.LoadConfig())
+	for _, dict := range *sources.G {
+		require.NoError(t, dict.Register(true, false, true))
+	}
+
+	since := time.Now().Add(-time.Second)
+	require.JSONEq(t, `["doctor"]`, Complete("doc", 10))
+	require.Contains(t, QueryEntry("doctor"), "heals people")
+	require.Contains(t, QueryEntry("doctor"), "heals people")
+	require.Empty(t, QueryEntry("missing-word"))
+	require.Empty(t, QueryEntry(" \t "))
+
+	// Read through the same store/delta API used by the sync client.
+	rows, err := syncHistory.ListSince(context.Background(), since)
+	require.NoError(t, err)
+	counts := make(map[string]int)
+	for _, row := range rows {
+		counts[row.Word] = row.Count
+	}
+	require.Equal(t, map[string]int{"doctor": 2, "missing-word": 1}, counts)
+
+	// History failure must not prevent the native caller receiving its entry.
+	require.NoError(t, syncHistory.Close())
+	require.Contains(t, QueryEntry("doctor"), "heals people")
 }
 
 func TestGetFile_NotFound(t *testing.T) {

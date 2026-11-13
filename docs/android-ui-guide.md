@@ -310,6 +310,7 @@ searchButton.setOnClickListener { submitSearch() }
   → 从 searchInput.text 读取单词
   → lookupAndRender(word)
   → 后台线程调用 Mobile.queryEntry(word)
+  → Go 将非空白查询记入共享历史库（未命中也记录；写入失败不阻断查词）
   → Go 查询 MDX 并返回 HTML 片段
   → Kotlin 用 buildEntryPage() 加入 CSS 和 HTML 外壳
   → 主线程调用 entryWebView.loadDataWithBaseURL()

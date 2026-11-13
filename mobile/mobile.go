@@ -381,9 +381,14 @@ func Sync() (string, error) {
 // Android WebViewClient can intercept and handle them natively without
 // making any HTTP request.
 // Returns an empty string if not found.
+// Every non-blank query is recorded in the shared history store, including
+// misses. History write failures do not prevent dictionary lookup.
 //
 // gomobile-friendly: only primitive types in the signature.
 func QueryEntry(word string) string {
+	if err := history.NewSqlite3Writer().Append(word); err != nil {
+		log.Debugf("record %v err: %v", word, err)
+	}
 	return sources.QueryMDX(word, "raw")
 }
 
