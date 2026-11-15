@@ -10,6 +10,7 @@ import (
 	"sync"
 	"testing"
 
+	"github.com/ChaosNyaruko/ondict/render"
 	"github.com/ChaosNyaruko/ondict/util"
 	"github.com/stretchr/testify/require"
 )
@@ -141,8 +142,13 @@ func TestLoadCurrentCachePreservesDictionaryOrderAndType(t *testing.T) {
 	require.Equal(t, 1, strings.Count(result, "definition-0"))
 	require.Equal(t, 1, strings.Count(result, "definition-1"))
 	require.Less(t, strings.Index(result, "definition-0"), strings.Index(result, "definition-1"))
-	require.Contains(t, result, `href="/0.mp3"`)
+	require.Len(t, *G, 2)
+	require.Equal(t, render.Longman5Online, (*G)[0].Type)
+	require.Equal(t, render.LongmanEasy, (*G)[1].Type)
+	// Both are local MDX content, so audio plays in place regardless of Type.
+	require.Contains(t, result, `data-audio-src="/0.mp3"`)
 	require.Contains(t, result, `data-audio-src="/1.mp3"`)
+	require.NotContains(t, result, `href="/0.mp3"`)
 	require.Equal(t, []string{"doctor"}, Complete("doc", CompletionPrefix, 10))
 }
 
