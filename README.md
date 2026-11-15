@@ -68,6 +68,7 @@ There are some similar products. They are all mature products, but may not suit 
 - Integrated with (n)vim, feel free to use it in whatever editor you are using!
 - In the offline mode(do not need extra online queries itself), MDX engine is supported. The online engine may be more comprehensive and updated, but they are slow since an HTTP request is made for the first time. The offline mode, however, can work without internet connection, but pre-loaded [dictionary files](#offline) are needed.
   Lazy loading reads complete MDX entries and MDD resources even when they span multiple compressed record blocks.
+  See [`docs/mdx-conventions.md`](docs/mdx-conventions.md) for the MDX/MDD conventions (`@@@LINK=`, `entry://`, `sound://`, header attributes, …) and which ones ondict does not support yet.
 - When `vocab.db` is built, offline definitions can also be searched by keyword through SQLite FTS.
 - **Android app** — a native APK that runs the full dictionary server on-device. Import your MDX files directly on the phone; the app auto-builds a SQLite cache so subsequent launches are fast.
 
