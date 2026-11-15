@@ -1,11 +1,13 @@
 package sources
 
 import (
+	"encoding/base64"
 	"encoding/json"
 	"errors"
 	"fmt"
 	"os"
 	"path/filepath"
+	"regexp"
 	"strings"
 	"sync"
 	"time"
@@ -38,9 +40,42 @@ var mddMu sync.Mutex
 // loaded MDD dictionaries and returns its raw bytes. Returns nil if not found.
 func GetMDDFile(name string) []byte {
 	mddMu.Lock()
-	defer mddMu.Unlock()
 	for _, mdd := range mddFiles {
 		if data := mdd.GetFile(name); data != nil {
+			mddMu.Unlock()
+			return data
+		}
+	}
+	mddMu.Unlock()
+	return imageEntryFile(name)
+}
+
+// embeddedImage matches the base64 data URI that image entries carry, e.g.
+// LDOCE5++ "ldoce4188jpg": <span style="display:none" base64="data:image/jpeg;base64,...">.
+var embeddedImage = regexp.MustCompile(`base64="data:image/[a-z+]+;base64,([A-Za-z0-9+/=\s]+)"`)
+
+// imageEntryFile serves "ldoce4188.jpg" from the MDX entry "ldoce4188jpg"
+// when no MDD holds such a file. Some dictionaries store illustrations as
+// hidden entries instead of MDD resources.
+func imageEntryFile(name string) []byte {
+	key, ok := util.ImageEntryKey(name)
+	if !ok {
+		return nil
+	}
+	for _, dict := range *G {
+		if dict.searcher == nil {
+			continue
+		}
+		for _, ro := range dict.searcher.GetRawOutputs(key) {
+			m := embeddedImage.FindStringSubmatch(ro.GetDefinition())
+			if m == nil {
+				continue
+			}
+			data, err := base64.StdEncoding.DecodeString(strings.Join(strings.Fields(m[1]), ""))
+			if err != nil {
+				log.Warnf("decode embedded image %q: %v", key, err)
+				continue
+			}
 			return data
 		}
 	}
