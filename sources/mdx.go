@@ -98,6 +98,9 @@ func (g *Dicts) Load(fzf bool, mdd bool, lazy bool) error {
 
 		// Completion alone is insufficient: the cache must describe these inputs.
 		if cacheErr == nil && isVocabCacheCurrent(dbPath, inputs) {
+			if err := ensureVocabIndexAt(dbPath); err != nil {
+				log.Warnf("ensure vocab index: %v", err)
+			}
 			for _, d := range *g {
 				if err := d.registerDictDB(); err != nil {
 					log.Fatalf("register cached dictionary: %v", err)

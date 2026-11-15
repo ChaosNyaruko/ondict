@@ -66,6 +66,9 @@ func dumpVocabCache(dbPath string, inputs vocabCacheInputs) error {
 			return err
 		}
 	}
+	if err := ensureVocabIndex(db); err != nil {
+		return err
+	}
 	if err := BuildDefinitionSearchIndex(db, inputs.Tokenizer); err != nil {
 		return fmt.Errorf("build definition search index: %v", err)
 	}
@@ -85,6 +88,29 @@ func dumpVocabCache(dbPath string, inputs vocabCacheInputs) error {
 	}
 	// Readers see either the previous complete cache or the new complete cache.
 	return os.Rename(tempPath, dbPath)
+}
+
+// vocabWordIndex lets headword lookups (word = ?, optionally AND src = ?) and
+// prefix completion (word LIKE 'x%', NOCASE column) use an index instead of
+// scanning every row of every dictionary.
+const vocabWordIndex = "i_vocab_word_src"
+
+func ensureVocabIndex(db *sql.DB) error {
+	if _, err := db.Exec(`CREATE INDEX IF NOT EXISTS ` + vocabWordIndex + ` ON vocab(word, src)`); err != nil {
+		return fmt.Errorf("create vocab word index: %w", err)
+	}
+	return nil
+}
+
+// ensureVocabIndexAt adds the word index to an existing cache built before
+// the index existed, so it does not have to be rebuilt from the MDX files.
+func ensureVocabIndexAt(dbPath string) error {
+	db, err := sql.Open("sqlite3", "file:"+dbPath)
+	if err != nil {
+		return err
+	}
+	defer db.Close()
+	return ensureVocabIndex(db)
 }
 
 func setDumpStatus(db *sql.DB, status string) error {
