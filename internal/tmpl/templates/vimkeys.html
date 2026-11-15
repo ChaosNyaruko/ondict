@@ -1,0 +1,91 @@
+{{/*
+  vimkeys: Vimium-style keyboard shortcuts shared by every page.
+  Include it right before </body> with:  {{template "vimkeys"}}
+
+  Keys (ignored while typing in an input, or when Ctrl/Cmd/Alt is held):
+    gi        focus the word input (#query) and select its text
+    j / k     scroll down / up a little
+    d / u     scroll down / up half a page
+    gg / G    jump to top / bottom
+    H / L     history back / forward
+    Esc       (inside the input) leave the input so the keys above work again;
+              if the suggestion list is open, the first Esc only closes it
+*/}}
+{{define "vimkeys"}}
+<script data-vimkeys>
+(function () {
+    const STEP = 80;           // pixels per j/k
+    const PREFIX_TIMEOUT = 1000; // ms to wait for the 2nd key of "gi"/"gg"
+    let pending = '';          // first key of a two-key command, e.g. "g"
+    let pendingTimer = null;
+
+    function isTyping(el) {
+        if (!el) return false;
+        if (el.isContentEditable) return true;
+        const tag = el.tagName;
+        if (tag === 'TEXTAREA' || tag === 'SELECT') return true;
+        if (tag !== 'INPUT') return false;
+        // Radio buttons / checkboxes don't take text, so keys should still work there.
+        const t = (el.type || 'text').toLowerCase();
+        return !['radio', 'checkbox', 'button', 'submit', 'reset'].includes(t);
+    }
+
+    function scrollByPx(dy) {
+        // 'instant' so holding j/k repeats smoothly instead of queueing animations.
+        window.scrollBy({ top: dy, behavior: 'instant' });
+    }
+
+    const single = {
+        j: () => scrollByPx(STEP),
+        k: () => scrollByPx(-STEP),
+        d: () => scrollByPx(window.innerHeight / 2),
+        u: () => scrollByPx(-window.innerHeight / 2),
+        G: () => window.scrollTo({ top: document.documentElement.scrollHeight, behavior: 'instant' }),
+        H: () => history.back(),
+        L: () => history.forward(),
+    };
+    const afterG = {
+        i: () => {
+            const q = document.getElementById('query');
+            if (q) { q.focus(); q.select(); }
+        },
+        g: () => window.scrollTo({ top: 0, behavior: 'instant' }),
+    };
+
+    function clearPending() {
+        pending = '';
+        clearTimeout(pendingTimer);
+    }
+
+    // Registered in the capture phase (third argument `true`) so this runs
+    // BEFORE the input's own keydown handler. That lets us see whether the
+    // suggestion list is still open when Esc is pressed.
+    document.addEventListener('keydown', (e) => {
+        if (e.isComposing) return; // Chinese/Japanese IME is composing: leave keys alone
+
+        if (isTyping(e.target)) {
+            if (e.key === 'Escape' && e.target.getAttribute('aria-expanded') !== 'true') {
+                e.target.blur();
+            }
+            return;
+        }
+        if (e.ctrlKey || e.metaKey || e.altKey) return; // keep browser shortcuts working
+
+        if (pending === 'g') {
+            clearPending();
+            const fn = afterG[e.key];
+            if (fn) { e.preventDefault(); fn(); }
+            return;
+        }
+        if (e.key === 'g') {
+            e.preventDefault();
+            pending = 'g';
+            pendingTimer = setTimeout(clearPending, PREFIX_TIMEOUT);
+            return;
+        }
+        const fn = single[e.key];
+        if (fn) { e.preventDefault(); fn(); }
+    }, true);
+})();
+</script>
+{{end}}

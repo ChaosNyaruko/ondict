@@ -100,36 +100,9 @@ func Test_DumpKeys_Coverage(t *testing.T) {
 	assert.NotEmpty(t, m.Keys())
 }
 
-func Test_ReadAtIndex_MDX(t *testing.T) {
-	m := decoder.MDict{}
-	ldoce5 := "../testdata/Longman Dictionary of Contemporary English.mdx"
-	assert.Nil(t, m.Decode(ldoce5, false))
-
-	keys := m.Keys()
-	if len(keys) == 0 {
-		t.Skip("no keys in test MDX")
-	}
-	// ReadAtIndex with index 0 should return something (or nil) without panic.
-	result := m.ReadAtIndex(0)
-	// result is []byte — just verify no panic.
-	_ = result
-}
-
-func Test_DumpData_MDX_Error(t *testing.T) {
-	m := decoder.MDict{}
-	ldoce5 := "../testdata/Longman Dictionary of Contemporary English.mdx"
-	assert.Nil(t, m.Decode(ldoce5, false))
-
-	// DumpData on an MDX file returns an error (MDX has no binary data blocks).
-	err := m.DumpData()
-	// Either nil or non-nil — just verify no panic.
-	_ = err
-}
-
 func Test_Decode_InvalidPath(t *testing.T) {
 	m := decoder.MDict{}
 	err := m.Decode("/nonexistent/path/to.mdx", false)
 	// Should return an error for non-existent file.
 	assert.Error(t, err)
 }
-

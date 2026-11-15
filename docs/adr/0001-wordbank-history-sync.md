@@ -61,6 +61,7 @@ Merge engine (pure functions over the interfaces)     — pkg `syncmerge/`
   - (c) Content-addressable storage (Git/IPFS-style hash trees). **Rejected** — fancy machinery for a single-table, ~few-thousand-row dataset; overkill.
   - (d) CRDT library (e.g. automerge). **Rejected for v1** — unnecessary complexity given a single user across devices, low write rate, and a clear authoritative server.
 - **Rationale.** Both schemas already carry `update_time`, the dataset is tiny, and an upsert per row is trivial to implement and test.
+- **Row identity.** Wordbank merges match the SQLite `words.word COLLATE NOCASE` primary key, folding only ASCII A–Z rather than Unicode case-folding. The merge key also mirrors SQLite's embedded-NUL behavior: content comparison stops at NUL, but byte length still distinguishes strings. The original destination spelling is retained, matching the existing UPSERT; spelling differences alone must not cause repeated writes. History retains its case-sensitive identity.
 - **Limitations.** Last-writer-wins loses information when two devices edit the same word offline. Acceptable for v1 — the lost edit is just a metadata refresh; the word itself stays.
 - **Revisit when.** Multi-writer real-time editing matters, or we want guaranteed lossless merges → consider CRDT.
 
@@ -71,6 +72,7 @@ Merge engine (pure functions over the interfaces)     — pkg `syncmerge/`
   - Identity row wins by `MAX(update_time)` (LWW).
   - `create_time` always becomes `MIN(create_time_a, create_time_b)` so the earliest discovery is preserved.
   - Tombstone wins over a non-tombstone iff its `update_time` is greater (delete-then-readd works correctly).
+- **Atomicity.** Each merge reads its destination snapshot and applies the resulting writes in one SQLite `BEGIN IMMEDIATE` transaction (`sql.LevelSerializable` with the ncruces driver). `WordbankStore.Update` / `HistoryStore.Update` expose the snapshot-to-writes callback; conflict rules remain in `syncmerge`. This serializes against all writers to the same database, including local Add/Remove/Append calls and other connections or processes. Errors roll back the entire batch and return no applied stats. Source rows are read before acquiring the destination transaction, so merging a database into itself does not deadlock. Transactions are per source and per database, not across the whole sync cycle.
 - **Limitations.** Requires clocks that aren't wildly skewed. We accept that risk for personal devices.
 - **Revisit when.** We add multi-user or cross-trust-boundary sync.
 
@@ -141,12 +143,14 @@ Merge engine (pure functions over the interfaces)     — pkg `syncmerge/`
   ondict merge wordbank --dst out.db src1.db src2.db [--dry-run]
   ondict merge history  --dst out.db src1.db src2.db [--dry-run]
   ```
+- **Option parsing.** Merge options may be interspersed with source paths. Names and values are validated before any database is opened; `--` terminates option parsing so subsequent tokens are literal source paths. Boolean values use the standard Go flag syntax, such as `--dry-run=false`.
+- **Dry-run boundary.** Dry-run discards proposed row writes, but retains the existing database open/initialization/migration behavior; it is not a read-only database inspection mode.
 - **Revisit when.** The main binary becomes too large or merge gains heavy deps the server shouldn't carry.
 
 ### D9 — Mobile history: re-enable on Android
 
-- **Problem.** `mobile/mobile.go:63` currently passes `History: nil` ("no history recording on mobile"). With sync, mobile should record so its history shows up on desktop.
-- **Chosen.** Re-enable the SQLite history writer on Android once the schema migration (Phase 1) lands.
+- **Problem.** Mobile history must be recorded for sync to propagate queries to desktop. Enabling history in the legacy HTTP server alone is insufficient: Android's native `QueryEntry` path bypasses those handlers.
+- **Chosen.** Both HTTP queries and native `QueryEntry` use the SQLite history writer backed by the shared store installed by `ensureSharedStores`. Record each non-blank query before lookup, including misses; autocomplete and resource access do not record history. History write failures must not prevent lookup.
 - **Limitations.** Slight write amplification on every query. Acceptable.
 - **Revisit when.** Privacy concerns or storage pressure surface.
 

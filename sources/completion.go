@@ -30,21 +30,21 @@ func Complete(query string, mode CompletionMode, limit int) []string {
 		return nil
 	}
 
-	if len(*G) == 1 && (*G)[0].MdxFile == "vocab.db" {
+	if len(*G) == 1 {
 		if dict, ok := (*G)[0].MdxDict.(*DBDict); ok {
 			return dict.Complete(query, mode, limit)
 		}
 	}
 
-	return rankCompletions(allWords(), query, mode, limit)
-}
-
-func allWords() []string {
 	var words []string
 	for _, g := range *G {
+		if dict, ok := g.MdxDict.(*DBDict); ok && mode == CompletionPrefix {
+			words = append(words, dict.WordsWithPrefix(query)...)
+			continue
+		}
 		words = append(words, g.MdxDict.Keys()...)
 	}
-	return words
+	return rankCompletions(words, query, mode, limit)
 }
 
 func (d *DBDict) Complete(query string, mode CompletionMode, limit int) []string {

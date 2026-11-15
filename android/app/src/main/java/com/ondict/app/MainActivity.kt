@@ -45,6 +45,11 @@ class MainActivity : SystemBarsAwareActivity() {
     // Injected once after G.Load() completes; reused for every entry render.
     private var css: String = ""
 
+    private var backendInitialized = false
+    private var activityResumed = false
+    // Do not consume Go's process-wide dictionary load before first-time setup.
+    private var initializationStarted = false
+
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
 
@@ -64,6 +69,8 @@ class MainActivity : SystemBarsAwareActivity() {
         entryActionBar  = findViewById(R.id.entryActionBar)
         entryTitle      = findViewById(R.id.entryTitle)
         wordbankButton  = findViewById(R.id.wordbankButton)
+        searchInput.isEnabled = false
+        searchButton.isEnabled = false
 
         setupWebView()
         setupSearch()
@@ -83,20 +90,18 @@ class MainActivity : SystemBarsAwareActivity() {
         }
         backCallbackRef = backCallback
 
-        // Explicitly claim focus for the search input — prevents WebView
-        // initialisation from stealing it on first layout pass.
-        searchInput.requestFocus()
-
-        // Initialise Go directly — load dictionaries and open local stores.
-        // No HTTP server needed for query/render/complete/sync on Android.
+        // Local stores and sync remain available even before the first import.
         Thread {
             try {
                 Mobile.init(filesDir.absolutePath, cacheDir.absolutePath)
+                SyncManager.applyFromSettings(this)
+                runOnUiThread {
+                    backendInitialized = true
+                    initializeDictionariesIfConfigured()
+                }
             } catch (e: Exception) {
                 android.util.Log.e("Ondict", "Mobile.init failed", e)
             }
-            css = Mobile.getCSS()
-            SyncManager.applyFromSettings(this)
         }.start()
     }
 
@@ -110,17 +115,38 @@ class MainActivity : SystemBarsAwareActivity() {
 
     override fun onResume() {
         super.onResume()
-        // If the process was killed and recreated while backgrounded, css
-        // will be empty. Re-fetch it and re-render the current word if any.
-        if (css.isEmpty()) {
-            Thread {
-                css = Mobile.getCSS()
+        activityResumed = true
+        initializeDictionariesIfConfigured()
+    }
+
+    override fun onPause() {
+        activityResumed = false
+        super.onPause()
+    }
+
+    private fun initializeDictionariesIfConfigured() {
+        if (!backendInitialized || !activityResumed) return
+        if (initializationStarted || !DictManager.hasConfig(this)) return
+        initializationStarted = true
+
+        // Setup may have supplied the first dictionary while this Activity was
+        // stopped. Load it on return, not in onCreate with an empty config.
+        Thread {
+            try {
+                Mobile.loadDictionaries()
+                val loadedCss = Mobile.getCSS()
                 runOnUiThread {
+                    css = loadedCss
+                    searchInput.isEnabled = true
+                    searchButton.isEnabled = true
+                    searchInput.requestFocus()
                     val word = searchInput.text.toString().trim()
                     if (word.isNotEmpty()) lookupAndRender(word)
                 }
-            }.start()
-        }
+            } catch (e: Exception) {
+                android.util.Log.e("Ondict", "Mobile.loadDictionaries failed", e)
+            }
+        }.start()
     }
 
     // -------------------------------------------------------------------------

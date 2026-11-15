@@ -111,9 +111,12 @@ func loadAllCss() (string, error) {
 }
 
 func (d *MdxDict) registerDictDB() error {
-	d.MdxDict = &DBDict{}
-	d.searcher = NewDBIExact()
-	*G = append(*G, d)
+	path, err := filepath.Abs(d.MdxFile + ".mdx")
+	if err != nil {
+		return err
+	}
+	d.MdxDict = &DBDict{source: path}
+	d.searcher = &DBIExact{source: path}
 	return nil
 }
 
