@@ -10,6 +10,7 @@ import (
 
 // IExact is a case in-sensitive search source, no other fuzzy searching algos.
 type DBIExact struct {
+	source string
 }
 
 var _ Searcher = &DBIExact{}
@@ -29,7 +30,7 @@ func (e *DBIExact) GetRawOutputs(input string) []RawOutput {
 
 	// NOTE: we don't very care about the security problem here.
 	// And based on this doc https://go.dev/doc/database/sql-injection, there will not be sql injection problem.
-	rows, err := db.Query("SELECT word, src, def FROM vocab WHERE word = ?", input)
+	rows, err := db.Query("SELECT word, src, def FROM vocab WHERE word = ? AND (? = '' OR src = ?)", input, e.source, e.source)
 	if err != nil {
 		log.Errorf("select from vocab error: %v", err)
 		return nil
@@ -48,6 +49,7 @@ func (e *DBIExact) GetRawOutputs(input string) []RawOutput {
 }
 
 type DBDict struct {
+	source string
 }
 
 func (d *DBDict) Keys() []string {
@@ -61,7 +63,7 @@ func (d *DBDict) Keys() []string {
 
 	// NOTE: we don't very care about the security problem here.
 	// And based on this doc https://go.dev/doc/database/sql-injection, there will not be sql injection problem.
-	rows, err := db.Query("SELECT word FROM vocab")
+	rows, err := db.Query("SELECT word FROM vocab WHERE ? = '' OR src = ?", d.source, d.source)
 	if err != nil {
 		log.Errorf("select from vocab error: %v", err)
 		return nil
@@ -96,7 +98,7 @@ func (d *DBDict) WordsWithPrefix(prefix string) []string {
 
 	// NOTE: we don't very care about the security problem here.
 	// And based on this doc https://go.dev/doc/database/sql-injection, there will not be sql injection problem.
-	rows, err := db.Query("SELECT word FROM vocab WHERE word LIKE ? ORDER BY word", pattern)
+	rows, err := db.Query("SELECT word FROM vocab WHERE word LIKE ? AND (? = '' OR src = ?) ORDER BY word", pattern, d.source, d.source)
 	if err != nil {
 		log.Errorf("select %q from vocab error: %v", prefix, err)
 		return nil

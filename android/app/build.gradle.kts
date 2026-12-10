@@ -53,10 +53,8 @@ tasks.register<Exec>("gomobileBind") {
 }
 
 // Run gomobileBind automatically before every Android build
-tasks.whenTaskAdded {
-    if (name == "preBuild") {
-        dependsOn("gomobileBind")
-    }
+tasks.named("preBuild") {
+    dependsOn("gomobileBind")
 }
 // --------------------------------------------------
 
@@ -72,11 +70,14 @@ android {
         applicationId = "com.ondict.app"
         minSdk = 36
         targetSdk = 36
-        versionCode = 1
-        versionName = "1.0"
+        versionCode = 3
+        versionName = "0.7.1-rc4"
 
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
     }
+
+    // Reuse the real MDX fixture for the first-import lifecycle regression.
+    sourceSets.getByName("androidTest").assets.directories.add("../../testdata")
 
     signingConfigs {
         create("release") {

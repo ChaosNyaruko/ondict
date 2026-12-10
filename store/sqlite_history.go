@@ -161,6 +161,10 @@ func (h *SQLiteHistory) Review(ctx context.Context, days, count int) ([]HistoryR
 }
 
 func (h *SQLiteHistory) Upsert(ctx context.Context, row HistoryRow) error {
+	return upsertHistory(ctx, h.db, row)
+}
+
+func upsertHistory(ctx context.Context, db sqlExecutor, row HistoryRow) error {
 	if row.Word == "" {
 		return ErrEmptyWord
 	}
@@ -170,7 +174,7 @@ func (h *SQLiteHistory) Upsert(ctx context.Context, row HistoryRow) error {
 	} else {
 		deletedAt = row.DeletedAt
 	}
-	_, err := h.db.ExecContext(ctx,
+	_, err := db.ExecContext(ctx,
 		`INSERT INTO history (word, `+"`count`"+`, create_time, update_time, deleted_at, server_seen_at)
 		 VALUES (?, ?, ?, ?, ?, `+nowMs+`)
 		 ON CONFLICT(word) DO UPDATE SET
@@ -185,7 +189,11 @@ func (h *SQLiteHistory) Upsert(ctx context.Context, row HistoryRow) error {
 }
 
 func (h *SQLiteHistory) queryHistory(ctx context.Context, q string, args ...any) ([]HistoryRow, error) {
-	rows, err := h.db.QueryContext(ctx, q, args...)
+	return queryHistory(ctx, h.db, q, args...)
+}
+
+func queryHistory(ctx context.Context, db sqlExecutor, q string, args ...any) ([]HistoryRow, error) {
+	rows, err := db.QueryContext(ctx, q, args...)
 	if err != nil {
 		return nil, err
 	}
@@ -209,6 +217,32 @@ func (h *SQLiteHistory) queryHistory(ctx context.Context, q string, args ...any)
 		out = append(out, r)
 	}
 	return out, rows.Err()
+}
+
+// Update holds a SQLite write transaction across snapshot, merge and writes.
+// Serializable maps to BEGIN IMMEDIATE in the SQLite driver.
+func (h *SQLiteHistory) Update(ctx context.Context, merge func([]HistoryRow) ([]HistoryRow, error)) error {
+	tx, err := h.db.BeginTx(ctx, &sql.TxOptions{Isolation: sql.LevelSerializable})
+	if err != nil {
+		return err
+	}
+	defer tx.Rollback()
+	rows, err := queryHistory(ctx, tx,
+		`SELECT word, `+"`count`"+`, create_time, update_time, deleted_at, server_seen_at FROM history
+		 ORDER BY server_seen_at ASC, word ASC`)
+	if err != nil {
+		return err
+	}
+	writes, err := merge(rows)
+	if err != nil {
+		return err
+	}
+	for _, row := range writes {
+		if err := upsertHistory(ctx, tx, row); err != nil {
+			return err
+		}
+	}
+	return tx.Commit()
 }
 
 // historyMigrations mirrors the migration slice in package history.

@@ -96,6 +96,44 @@ func TestSQLiteWordbank_UpsertTombstone(t *testing.T) {
 	require.Equal(t, "2024-01-02T00:00:00Z", all[0].DeletedAt)
 }
 
+func TestSQLiteWordbankUpdateRollsBackFailedBatch(t *testing.T) {
+	ctx := context.Background()
+	wb := openWB(t)
+	require.NoError(t, wb.Add(ctx, "apple"))
+	before, err := wb.ListSince(ctx, time.Time{})
+	require.NoError(t, err)
+
+	err = wb.Update(ctx, func(rows []WordbankRow) ([]WordbankRow, error) {
+		rows[0].DeletedAt = rows[0].UpdateTime
+		// The valid write precedes an invalid row, so a partial commit
+		// would incorrectly delete apple even though Update reports failure.
+		return append(rows, WordbankRow{}), nil
+	})
+	require.ErrorIs(t, err, ErrEmptyWord)
+	after, err := wb.ListSince(ctx, time.Time{})
+	require.NoError(t, err)
+	require.Equal(t, before, after)
+}
+
+func TestSQLiteHistoryUpdateRollsBackFailedBatch(t *testing.T) {
+	ctx := context.Background()
+	h, err := OpenSQLiteHistory(filepath.Join(t.TempDir(), "history.db"))
+	require.NoError(t, err)
+	defer h.Close()
+	require.NoError(t, h.Append(ctx, "doctor"))
+	before, err := h.ListSince(ctx, time.Time{})
+	require.NoError(t, err)
+
+	err = h.Update(ctx, func(rows []HistoryRow) ([]HistoryRow, error) {
+		rows[0].Count = 20
+		return append(rows, HistoryRow{}), nil
+	})
+	require.ErrorIs(t, err, ErrEmptyWord)
+	after, err := h.ListSince(ctx, time.Time{})
+	require.NoError(t, err)
+	require.Equal(t, before, after)
+}
+
 func TestSQLiteWordbank_ListSinceFilter(t *testing.T) {
 	ctx := context.Background()
 	wb := openWB(t)
@@ -974,7 +1012,7 @@ func TestNormalizeLegacyHistoryTimestamps_WithLegacyDates(t *testing.T) {
 	require.NoError(t, err)
 
 	// Insert a row with a legacy timestamp format.
-	_, err = db.Exec(`INSERT INTO history(word, ` + "`count`" + `, create_time, update_time)
+	_, err = db.Exec(`INSERT INTO history(word, `+"`count`"+`, create_time, update_time)
 		VALUES(?, ?, ?, ?)`,
 		"apple", 1, "2024-01-01T12:00:00Z", "2024-01-01T12:00:00Z",
 	)
@@ -1002,7 +1040,7 @@ func TestNormalizeLegacyHistoryTimestamps_WithModernDates(t *testing.T) {
 	require.NoError(t, err)
 
 	// Modern RFC3339 timestamp → no changes needed.
-	_, err = db.Exec(`INSERT INTO history(word, ` + "`count`" + `, create_time, update_time)
+	_, err = db.Exec(`INSERT INTO history(word, `+"`count`"+`, create_time, update_time)
 		VALUES(?, ?, ?, ?)`,
 		"banana", 1, "2024-01-01T12:00:00.000Z", "2024-01-01T12:00:00.000Z",
 	)

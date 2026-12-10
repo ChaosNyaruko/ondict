@@ -37,6 +37,7 @@ func authMiddleware() gin.HandlerFunc {
 		session := sessions.Default(c)
 		if session.Get("authenticated") == nil {
 			c.Redirect(http.StatusFound, "/login")
+			c.Abort()
 			return
 		}
 		c.Next()

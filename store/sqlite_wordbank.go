@@ -178,6 +178,16 @@ func (w *SQLiteWordbank) ListChanged(ctx context.Context, since, cutoff time.Tim
 // server_seen_at is always stamped with CURRENT_TIMESTAMP — it tracks when
 // THIS process learned about the row, not the row's own update_time.
 func (w *SQLiteWordbank) Upsert(ctx context.Context, row WordbankRow) error {
+	return upsertWordbank(ctx, w.db, row)
+}
+
+// sqlExecutor is the subset shared by a database and its transaction.
+type sqlExecutor interface {
+	ExecContext(context.Context, string, ...any) (sql.Result, error)
+	QueryContext(context.Context, string, ...any) (*sql.Rows, error)
+}
+
+func upsertWordbank(ctx context.Context, db sqlExecutor, row WordbankRow) error {
 	if strings.TrimSpace(row.Word) == "" {
 		return ErrEmptyWord
 	}
@@ -187,7 +197,7 @@ func (w *SQLiteWordbank) Upsert(ctx context.Context, row WordbankRow) error {
 	} else {
 		deletedAt = row.DeletedAt
 	}
-	_, err := w.db.ExecContext(ctx, `
+	_, err := db.ExecContext(ctx, `
 INSERT INTO words (word, create_time, update_time, deleted_at, server_seen_at)
 VALUES (?, ?, ?, ?, `+nowMs+`)
 ON CONFLICT(word) DO UPDATE SET
@@ -201,7 +211,11 @@ ON CONFLICT(word) DO UPDATE SET
 }
 
 func (w *SQLiteWordbank) queryWordbank(ctx context.Context, q string, args ...any) ([]WordbankRow, error) {
-	rows, err := w.db.QueryContext(ctx, q, args...)
+	return queryWordbank(ctx, w.db, q, args...)
+}
+
+func queryWordbank(ctx context.Context, db sqlExecutor, q string, args ...any) ([]WordbankRow, error) {
+	rows, err := db.QueryContext(ctx, q, args...)
 	if err != nil {
 		return nil, err
 	}
@@ -225,6 +239,33 @@ func (w *SQLiteWordbank) queryWordbank(ctx context.Context, q string, args ...an
 		out = append(out, r)
 	}
 	return out, rows.Err()
+}
+
+// Update takes SQLite's write lock before reading, including against writers
+// using a different store handle or process. The driver maps Serializable to
+// BEGIN IMMEDIATE, avoiding a deferred read transaction's lock-upgrade race.
+func (w *SQLiteWordbank) Update(ctx context.Context, merge func([]WordbankRow) ([]WordbankRow, error)) error {
+	tx, err := w.db.BeginTx(ctx, &sql.TxOptions{Isolation: sql.LevelSerializable})
+	if err != nil {
+		return err
+	}
+	defer tx.Rollback()
+	rows, err := queryWordbank(ctx, tx,
+		`SELECT word, create_time, update_time, deleted_at, server_seen_at FROM words
+		 ORDER BY server_seen_at ASC, word ASC`)
+	if err != nil {
+		return err
+	}
+	writes, err := merge(rows)
+	if err != nil {
+		return err
+	}
+	for _, row := range writes {
+		if err := upsertWordbank(ctx, tx, row); err != nil {
+			return err
+		}
+	}
+	return tx.Commit()
 }
 
 func normalizeWord(word string) (string, error) {

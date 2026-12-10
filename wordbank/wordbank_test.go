@@ -3,44 +3,13 @@ package wordbank
 import (
 	"context"
 	"errors"
+	"path/filepath"
 	"testing"
-	"time"
 
 	"github.com/stretchr/testify/require"
 
 	"github.com/ChaosNyaruko/ondict/store"
 )
-
-// recordingStore is a no-op store.WordbankStore that counts which methods
-// the package shim forwarded to it. Used by TestSetStore_InjectsAndIsObserved.
-type recordingStore struct {
-	adds    int
-	removes int
-	lastAdd string
-}
-
-func (r *recordingStore) Close() error { return nil }
-func (r *recordingStore) Add(_ context.Context, w string) error {
-	r.adds++
-	r.lastAdd = w
-	return nil
-}
-func (r *recordingStore) Remove(_ context.Context, _ string) error {
-	r.removes++
-	return nil
-}
-func (r *recordingStore) Contains(context.Context, string) (bool, error) { return false, nil }
-func (r *recordingStore) List(context.Context) ([]store.WordbankRow, error) {
-	return nil, nil
-}
-func (r *recordingStore) ListSince(context.Context, time.Time) ([]store.WordbankRow, error) {
-	return nil, nil
-}
-func (r *recordingStore) ListChanged(context.Context, time.Time, time.Time) ([]store.WordbankRow, error) {
-	return nil, nil
-}
-func (r *recordingStore) Upsert(context.Context, store.WordbankRow) error      { return nil }
-func (r *recordingStore) GCTombstones(context.Context, time.Time) (int, error) { return 0, nil }
 
 func TestWordBankAddListContainsAndRemove(t *testing.T) {
 	t.Setenv("HOME", t.TempDir())
@@ -128,29 +97,27 @@ func TestWordBankReAddClearsTombstone(t *testing.T) {
 	require.Empty(t, all[0].DeletedAt, "re-add must clear the tombstone")
 }
 
-// Regression for code-review P3: SetStore must actually replace the
-// process-singleton store. The previous implementation reset
-// singletonPath="" and then storeImpl() observed the mismatch with
-// util.WordBankDB() and silently closed and replaced the injected store.
-func TestSetStore_InjectsAndIsObserved(t *testing.T) {
+// An injected database must remain installed rather than being replaced by
+// the default HOME-based store on the next operation.
+func TestSetStoreKeepsInjectedDatabase(t *testing.T) {
 	t.Setenv("HOME", t.TempDir())
-	// Reset any leftover singleton from previous tests in this binary.
-	SetStore(nil)
-
-	fake := &recordingStore{}
-	SetStore(fake)
-	t.Cleanup(func() { SetStore(nil) })
+	injected, err := store.OpenSQLiteWordbank(filepath.Join(t.TempDir(), "injected.db"))
+	require.NoError(t, err)
+	SetStore(injected)
+	t.Cleanup(func() {
+		SetStore(nil)
+		_ = injected.Close()
+	})
 
 	require.NoError(t, Add("hello"))
-	require.Equal(t, 1, fake.adds, "Add must reach the injected store")
-	require.Equal(t, "hello", fake.lastAdd)
+	found, err := injected.Contains(context.Background(), "hello")
+	require.NoError(t, err)
+	require.True(t, found)
 
 	require.NoError(t, Remove("hello"))
-	require.Equal(t, 1, fake.removes, "Remove must reach the injected store")
-
-	got, err := Contains("hello")
+	found, err = injected.Contains(context.Background(), "hello")
 	require.NoError(t, err)
-	require.False(t, got, "Contains must reach the injected store")
+	require.False(t, found)
 }
 
 func TestList_WithItems(t *testing.T) {

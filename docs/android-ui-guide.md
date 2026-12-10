@@ -148,8 +148,12 @@ Android 系统
   → setupWebView()
   → setupSearch()
   → setupBottomNav()
-  → Mobile.init() 初始化 Go 词典引擎
+  → Mobile.init() 初始化路径和本地数据库（不加载词典）
+  → 首页恢复且已有启用的词典配置
+  → Mobile.loadDictionaries() 加载词典，再启用搜索
 ```
+
+首次进入设置页时不能提前调用 `Mobile.loadDictionaries()`，否则空配置会消耗 Go 的 `sync.Once`。`MainActivity` 在基础初始化完成和 `onResume()` 时检查条件；从设置页返回后即可加载首次导入的词典，无需重启进程。
 
 `SetupActivity`、`WordBankActivity` 和 `SyncSettingsActivity` 也必须在 Manifest 中注册，但它们没有 `LAUNCHER` 标记，因此不会直接出现在桌面启动入口中。
 
@@ -306,6 +310,7 @@ searchButton.setOnClickListener { submitSearch() }
   → 从 searchInput.text 读取单词
   → lookupAndRender(word)
   → 后台线程调用 Mobile.queryEntry(word)
+  → Go 将非空白查询记入共享历史库（未命中也记录；写入失败不阻断查词）
   → Go 查询 MDX 并返回 HTML 片段
   → Kotlin 用 buildEntryPage() 加入 CSS 和 HTML 外壳
   → 主线程调用 entryWebView.loadDataWithBaseURL()
@@ -321,6 +326,8 @@ Kotlin 中的 `mobile.Mobile` 来自 Go `mobile` 包。Gradle 在构建 Android 
 
 ```kotlin
 Mobile.init(filesDir.absolutePath, cacheDir.absolutePath)
+// 仅在词典配置完成后调用；每个进程只加载一次。
+Mobile.loadDictionaries()
 Mobile.complete(prefix, 10)
 Mobile.queryEntry(word)
 Mobile.getCSS()

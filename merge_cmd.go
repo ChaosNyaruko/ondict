@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"io"
 	"os"
+	"strings"
 
 	"github.com/ChaosNyaruko/ondict/store"
 	"github.com/ChaosNyaruko/ondict/syncmerge"
@@ -34,16 +35,39 @@ func runMerge(args []string, stdout, stderr io.Writer) int {
 	fs := flag.NewFlagSet("merge "+kind, flag.ContinueOnError)
 	fs.SetOutput(stderr)
 	dst := fs.String("dst", "", "destination DB file (created if absent)")
-	dryRun := fs.Bool("dry-run", false, "open the sources but do not write to the destination")
-	if err := fs.Parse(rest); err != nil {
-		return 2
+	dryRun := fs.Bool("dry-run", false, "preview merges without applying row changes")
+	var srcs []string
+	// Parse one option at a time so positional sources do not hide later
+	// flags. FlagSet still validates names and values before any DB is opened.
+	for len(rest) > 0 {
+		arg := rest[0]
+		if arg == "--" {
+			srcs = append(srcs, rest[1:]...)
+			break
+		}
+		if len(arg) < 2 || arg[0] != '-' {
+			srcs = append(srcs, arg)
+			rest = rest[1:]
+			continue
+		}
+		n := 1
+		name, _, hasValue := strings.Cut(strings.TrimLeft(arg, "-"), "=")
+		if f := fs.Lookup(name); f != nil && !hasValue {
+			boolean, ok := f.Value.(interface{ IsBoolFlag() bool })
+			if (!ok || !boolean.IsBoolFlag()) && len(rest) > 1 {
+				n = 2 // A string option consumes its next token, even "--".
+			}
+		}
+		if err := fs.Parse(rest[:n]); err != nil {
+			return 2
+		}
+		rest = rest[n:]
 	}
 	if *dst == "" {
 		fmt.Fprintln(stderr, "missing required flag --dst")
 		fmt.Fprintln(stderr, mergeUsage)
 		return 2
 	}
-	srcs := fs.Args()
 	if len(srcs) == 0 {
 		fmt.Fprintln(stderr, "no source DB files supplied")
 		fmt.Fprintln(stderr, mergeUsage)
@@ -128,7 +152,7 @@ func runMergeHistory(ctx context.Context, dstPath string, srcPaths []string, dry
 }
 
 // openMergeWordbankDst returns a store.WordbankStore. In dry-run mode it
-// returns a wrapper that drops every Upsert; the caller still sees
+// returns a wrapper that discards proposed writes; the caller still sees
 // per-source stats so they can preview the operation.
 func openMergeWordbankDst(path string, dryRun bool) (store.WordbankStore, error) {
 	st, err := store.OpenSQLiteWordbank(path)
@@ -159,9 +183,23 @@ type readOnlyWordbank struct{ store.WordbankStore }
 
 func (*readOnlyWordbank) Upsert(_ context.Context, _ store.WordbankRow) error { return nil }
 
+func (r *readOnlyWordbank) Update(ctx context.Context, merge func([]store.WordbankRow) ([]store.WordbankRow, error)) error {
+	return r.WordbankStore.Update(ctx, func(rows []store.WordbankRow) ([]store.WordbankRow, error) {
+		_, err := merge(rows)
+		return nil, err
+	})
+}
+
 type readOnlyHistory struct{ store.HistoryStore }
 
 func (*readOnlyHistory) Upsert(_ context.Context, _ store.HistoryRow) error { return nil }
+
+func (r *readOnlyHistory) Update(ctx context.Context, merge func([]store.HistoryRow) ([]store.HistoryRow, error)) error {
+	return r.HistoryStore.Update(ctx, func(rows []store.HistoryRow) ([]store.HistoryRow, error) {
+		_, err := merge(rows)
+		return nil, err
+	})
+}
 
 // silence unused-import warning if the file is ever compiled without main_test.
 var _ = os.Args

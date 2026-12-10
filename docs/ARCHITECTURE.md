@@ -18,10 +18,32 @@ The server renders MDX entry HTML by:
 4. Embedding the result inside the `<article class="entry-card">` in `dict.html`.
 
 Android reuses the lookup and `render/HTMLRender` layers, but not the HTTP page
-shell. `mobile.QueryEntry()` requests the `raw` link format and returns only the
-rendered entry fragment. Kotlin wraps that fragment in a minimal document with
+shell. `mobile.QueryEntry()` records each non-blank query (including misses) in
+the shared SQLite history store, requests the `raw` link format, and returns only
+the rendered entry fragment. Kotlin wraps that fragment in a minimal document with
 the dictionary CSS and loads it into an entry-only `WebView`; search, navigation,
 word bank, import, and sync remain native views.
+
+### Derived dictionary cache identity
+
+`sources/vocab_cache.go` describes the inputs in `search_meta.vocab_cache_inputs`:
+cache format version, normalized configuration (including ordered dictionaries,
+enabled flags and rendering types), ordered absolute MDX paths with SHA-256 content
+hashes, export limit and FTS tokenizer. `dump_status=done` alone is not enough to
+reuse a cache. A limited export cannot stand in for a full dictionary.
+
+Startup validates this snapshot before choosing SQLite. Obsolete data is removed
+before serving requests so disabled dictionaries cannot leak through headword,
+completion or definition search. Cache-backed dictionaries retain their configured
+order and type, and filter rows by their source path. JSON overrides bypass the
+MDX-only exporter; CSS and MDD resources are loaded separately on each startup.
+
+The writer builds a temporary database beside the destination, rechecks the input
+snapshot, closes the database, then atomically renames it into place. Failed or
+superseded builds never publish a completion marker over the previous cache.
+Old caches without identity metadata rebuild once. This costs sequential source
+file reads for hashing, but detects replacements even when size and mtime match.
+This is startup validation, not live dictionary reloading.
 
 ---
 
@@ -64,7 +86,8 @@ requests:
 
 ```text
 MainActivity / native controls
-  ├─ Mobile.init(filesDir, cacheDir)       paths, dictionaries, local stores
+  ├─ Mobile.init(filesDir, cacheDir)       paths and local stores
+  ├─ Mobile.loadDictionaries()             once, after dictionary setup
   ├─ Mobile.complete(prefix, limit)        native autocomplete
   ├─ Mobile.queryEntry(word)               QueryMDX(word, "raw")
   │      └─ render.HTMLRender              entry HTML fragment
@@ -78,6 +101,14 @@ MainActivity / native controls
 `MainActivity.buildEntryPage()` wraps the fragment in a minimal document and injects
 the CSS returned by Go. `WebView.loadDataWithBaseURL()` uses
 `https://ondict.local/` as a stable synthetic origin; no server listens there.
+
+Startup has two phases. `Mobile.init()` opens local stores even when no dictionary
+is configured, so word-bank and sync paths remain available. Once that finishes,
+the resumed `MainActivity` calls `Mobile.loadDictionaries()` only if an enabled
+dictionary is configured. Returning from first-time setup triggers this check
+again. Search stays disabled until loading and CSS publication finish.
+This avoids consuming the process-wide `sources.G.Load()` guard with an empty
+configuration; it does not add dictionary hot reload.
 
 The legacy `mobile.StartServer()` and `OndictServerService` remain available, but the
 current activity, query, autocomplete, word-bank, and sync flows use direct gomobile

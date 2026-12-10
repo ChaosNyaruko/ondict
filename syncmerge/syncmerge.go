@@ -22,6 +22,7 @@ package syncmerge
 
 import (
 	"context"
+	"strings"
 	"time"
 
 	"github.com/ChaosNyaruko/ondict/store"
@@ -56,87 +57,89 @@ func (s Stats) Add(o Stats) Stats {
 // MergeWordbank folds every row from src into dst applying ADR-D2 conflict
 // resolution. The function is idempotent: re-running it after a previous
 // merge produces only Unchanged increments.
+// Destination snapshot, conflict resolution and writes are atomic. On error
+// the batch is rolled back and returned stats are zero.
 func MergeWordbank(ctx context.Context, dst, src store.WordbankStore) (Stats, error) {
 	srcRows, err := src.ListSince(ctx, time.Time{})
 	if err != nil {
 		return Stats{}, err
 	}
-	dstRows, err := dst.ListSince(ctx, time.Time{})
+	var stats Stats
+	err = dst.Update(ctx, func(dstRows []store.WordbankRow) ([]store.WordbankRow, error) {
+		dstByWord := make(map[string]store.WordbankRow, len(dstRows))
+		for _, r := range dstRows {
+			dstByWord[wordbankKey(r.Word)] = r
+		}
+		var writes []store.WordbankRow
+		for _, in := range srcRows {
+			key := wordbankKey(in.Word)
+			existing, present := dstByWord[key]
+			merged, action := mergeWordbankRow(existing, present, in)
+			switch action {
+			case actionInsert:
+				stats.Inserted++
+				if merged.DeletedAt != "" {
+					stats.TombstonesPropagated++
+				}
+			case actionUpdate:
+				stats.Updated++
+				if existing.DeletedAt == "" && merged.DeletedAt != "" {
+					stats.TombstonesPropagated++
+				}
+			case actionNoop:
+				stats.Unchanged++
+				continue
+			}
+			writes = append(writes, merged)
+			dstByWord[key] = merged
+		}
+		return writes, nil
+	})
 	if err != nil {
 		return Stats{}, err
-	}
-	dstByWord := make(map[string]store.WordbankRow, len(dstRows))
-	for _, r := range dstRows {
-		dstByWord[r.Word] = r
-	}
-
-	var stats Stats
-	for _, in := range srcRows {
-		existing, present := dstByWord[in.Word]
-		merged, action := mergeWordbankRow(existing, present, in)
-		switch action {
-		case actionInsert:
-			if err := dst.Upsert(ctx, merged); err != nil {
-				return stats, err
-			}
-			stats.Inserted++
-			if merged.DeletedAt != "" {
-				stats.TombstonesPropagated++
-			}
-		case actionUpdate:
-			if err := dst.Upsert(ctx, merged); err != nil {
-				return stats, err
-			}
-			stats.Updated++
-			if existing.DeletedAt == "" && merged.DeletedAt != "" {
-				stats.TombstonesPropagated++
-			}
-		case actionNoop:
-			stats.Unchanged++
-		}
 	}
 	return stats, nil
 }
 
 // MergeHistory folds every row from src into dst applying ADR-D2 + D3.
+// It has the same per-batch atomicity and error semantics as MergeWordbank.
 func MergeHistory(ctx context.Context, dst, src store.HistoryStore) (Stats, error) {
 	srcRows, err := src.ListSince(ctx, time.Time{})
 	if err != nil {
 		return Stats{}, err
 	}
-	dstRows, err := dst.ListSince(ctx, time.Time{})
+	var stats Stats
+	err = dst.Update(ctx, func(dstRows []store.HistoryRow) ([]store.HistoryRow, error) {
+		dstByWord := make(map[string]store.HistoryRow, len(dstRows))
+		for _, r := range dstRows {
+			dstByWord[r.Word] = r
+		}
+		var writes []store.HistoryRow
+		for _, in := range srcRows {
+			existing, present := dstByWord[in.Word]
+			merged, action := mergeHistoryRow(existing, present, in)
+			switch action {
+			case actionInsert:
+				stats.Inserted++
+				if merged.DeletedAt != "" {
+					stats.TombstonesPropagated++
+				}
+			case actionUpdate:
+				stats.Updated++
+				if existing.DeletedAt == "" && merged.DeletedAt != "" {
+					stats.TombstonesPropagated++
+				}
+			case actionNoop:
+				stats.Unchanged++
+				continue
+			}
+			writes = append(writes, merged)
+			dstByWord[in.Word] = merged
+		}
+		return writes, nil
+	})
 	if err != nil {
 		return Stats{}, err
-	}
-	dstByWord := make(map[string]store.HistoryRow, len(dstRows))
-	for _, r := range dstRows {
-		dstByWord[r.Word] = r
-	}
-
-	var stats Stats
-	for _, in := range srcRows {
-		existing, present := dstByWord[in.Word]
-		merged, action := mergeHistoryRow(existing, present, in)
-		switch action {
-		case actionInsert:
-			if err := dst.Upsert(ctx, merged); err != nil {
-				return stats, err
-			}
-			stats.Inserted++
-			if merged.DeletedAt != "" {
-				stats.TombstonesPropagated++
-			}
-		case actionUpdate:
-			if err := dst.Upsert(ctx, merged); err != nil {
-				return stats, err
-			}
-			stats.Updated++
-			if existing.DeletedAt == "" && merged.DeletedAt != "" {
-				stats.TombstonesPropagated++
-			}
-		case actionNoop:
-			stats.Unchanged++
-		}
 	}
 	return stats, nil
 }
@@ -153,11 +156,44 @@ const (
 	actionUpdate
 )
 
+// wordbankKey matches SQLite's built-in NOCASE identity: fold ASCII A-Z
+// only. At NUL, SQLite stops comparing content but still compares byte
+// lengths; zeroing the remaining bytes preserves that distinction.
+func wordbankKey(word string) string {
+	for i := 0; i < len(word); i++ {
+		c := word[i]
+		if c != 0 && (c < 'A' || c > 'Z') {
+			continue
+		}
+		var key strings.Builder
+		key.Grow(len(word))
+		key.WriteString(word[:i])
+		terminated := false
+		for ; i < len(word); i++ {
+			c = word[i]
+			terminated = terminated || c == 0
+			switch {
+			case terminated:
+				key.WriteByte(0)
+			case c >= 'A' && c <= 'Z':
+				key.WriteByte(c + ('a' - 'A'))
+			default:
+				key.WriteByte(c)
+			}
+		}
+		return key.String()
+	}
+	return word
+}
+
 func mergeWordbankRow(existing store.WordbankRow, present bool, in store.WordbankRow) (store.WordbankRow, action) {
 	if !present {
 		return in, actionInsert
 	}
 	merged := pickWordbankWinner(existing, in)
+	// SQLite's conflict update preserves the destination's spelling.
+	// Mirror that here so casing alone cannot cause endless updates.
+	merged.Word = existing.Word
 	merged.CreateTime = minTimeStr(existing.CreateTime, in.CreateTime)
 	if wordbankRowEqual(existing, merged) {
 		return merged, actionNoop

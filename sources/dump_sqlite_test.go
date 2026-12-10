@@ -113,3 +113,33 @@ func TestDumpSingleMDXToSQLite_WithTestdata(t *testing.T) {
 	assert.Greater(t, count, 0)
 	assert.LessOrEqual(t, count, 10)
 }
+
+func TestEnsureVocabIndex_UsedByLookups(t *testing.T) {
+	db, dbPath := openTestDB(t)
+	require.NoError(t, resetVocabTable(db))
+	_ = db.Close()
+	// Simulates a cache built before the index existed.
+	require.NoError(t, ensureVocabIndexAt(dbPath))
+	require.NoError(t, ensureVocabIndexAt(dbPath)) // idempotent
+
+	db, err := sql.Open("sqlite3", "file:"+dbPath)
+	require.NoError(t, err)
+	defer db.Close()
+
+	plan := func(query string, args ...any) string {
+		rows, err := db.Query("EXPLAIN QUERY PLAN "+query, args...)
+		require.NoError(t, err)
+		defer rows.Close()
+		var out string
+		for rows.Next() {
+			var id, parent, unused int
+			var detail string
+			require.NoError(t, rows.Scan(&id, &parent, &unused, &detail))
+			out += detail + "\n"
+		}
+		return out
+	}
+	// Same shapes as DBIExact.GetRawOutputs and DBDict.WordsWithPrefix.
+	assert.Contains(t, plan("SELECT word, src, def FROM vocab WHERE word = ? AND (? = '' OR src = ?)", "doctor", "a.mdx", "a.mdx"), vocabWordIndex)
+	assert.Contains(t, plan("SELECT word FROM vocab WHERE word LIKE ? AND (? = '' OR src = ?) ORDER BY word", "doc%", "a.mdx", "a.mdx"), vocabWordIndex)
+}

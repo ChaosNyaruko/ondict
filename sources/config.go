@@ -68,8 +68,13 @@ func LoadConfig() error {
 	if err != nil && !errors.Is(err, os.ErrNotExist) {
 		return err
 	}
+	loadConfig(c)
+	return nil
+}
+
+func loadConfig(c Config) {
 	if len(c.Dicts) == 0 {
-		return nil
+		return
 	}
 	for _, d := range c.Dicts {
 		// nil means enabled (backwards compatible with old configs without the field)
@@ -84,5 +89,4 @@ func LoadConfig() error {
 		*G = append(*G, dict)
 	}
 	log.Infof("get global dicts: %v", G)
-	return nil
 }

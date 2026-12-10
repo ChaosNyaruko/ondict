@@ -1,11 +1,13 @@
 package sources
 
 import (
+	"encoding/base64"
 	"encoding/json"
 	"errors"
 	"fmt"
 	"os"
 	"path/filepath"
+	"regexp"
 	"strings"
 	"sync"
 	"time"
@@ -38,9 +40,42 @@ var mddMu sync.Mutex
 // loaded MDD dictionaries and returns its raw bytes. Returns nil if not found.
 func GetMDDFile(name string) []byte {
 	mddMu.Lock()
-	defer mddMu.Unlock()
 	for _, mdd := range mddFiles {
 		if data := mdd.GetFile(name); data != nil {
+			mddMu.Unlock()
+			return data
+		}
+	}
+	mddMu.Unlock()
+	return imageEntryFile(name)
+}
+
+// embeddedImage matches the base64 data URI that image entries carry, e.g.
+// LDOCE5++ "ldoce4188jpg": <span style="display:none" base64="data:image/jpeg;base64,...">.
+var embeddedImage = regexp.MustCompile(`base64="data:image/[a-z+]+;base64,([A-Za-z0-9+/=\s]+)"`)
+
+// imageEntryFile serves "ldoce4188.jpg" from the MDX entry "ldoce4188jpg"
+// when no MDD holds such a file. Some dictionaries store illustrations as
+// hidden entries instead of MDD resources.
+func imageEntryFile(name string) []byte {
+	key, ok := util.ImageEntryKey(name)
+	if !ok {
+		return nil
+	}
+	for _, dict := range *G {
+		if dict.searcher == nil {
+			continue
+		}
+		for _, ro := range dict.searcher.GetRawOutputs(key) {
+			m := embeddedImage.FindStringSubmatch(ro.GetDefinition())
+			if m == nil {
+				continue
+			}
+			data, err := base64.StdEncoding.DecodeString(strings.Join(strings.Fields(m[1]), ""))
+			if err != nil {
+				log.Warnf("decode embedded image %q: %v", key, err)
+				continue
+			}
 			return data
 		}
 	}
@@ -69,12 +104,18 @@ func (g *Dicts) Load(fzf bool, mdd bool, lazy bool) error {
 	once.Do(func() {
 		t0 := time.Now()
 		dbPath := util.VocabDB()
+		c, err := ReadConfig()
+		if err != nil && !errors.Is(err, os.ErrNotExist) {
+			log.Fatalf("load config err: %v", err)
+		}
+		inputs, cacheErr := newVocabCacheInputs(c, configuredMDXPaths(c), 0, c.Search.DefinitionIndex.Tokenizer)
+		loadConfig(c)
 
 		// On mobile, vocab.db moved from files/ (ConfigPath) to cache/ (TmpDir).
 		// Migrate it once so users don't have to re-dump after upgrading.
 		if dbPath != filepath.Join(util.ConfigPath(), "vocab.db") {
 			oldPath := filepath.Join(util.ConfigPath(), "vocab.db")
-			if _, err := os.Stat(oldPath); err == nil && !IsDumpComplete(dbPath) {
+			if _, err := os.Stat(oldPath); err == nil && !isVocabCacheCurrent(dbPath, inputs) {
 				log.Infof("migrating vocab.db from %s to %s", oldPath, dbPath)
 				if err := os.Rename(oldPath, dbPath); err != nil {
 					// Rename across filesystems (files/ → cache/) won't work — copy instead.
@@ -90,31 +131,27 @@ func (g *Dicts) Load(fzf bool, mdd bool, lazy bool) error {
 			}
 		}
 
-		// Use the SQLite vocab.db when it was fully written on a previous run.
-		if IsDumpComplete(dbPath) {
-			d := &MdxDict{
-				Type:     render.LongmanEasy, // TODO: may need some other abstractions
-				MdxFile:  "vocab.db",
-				MdxDict:  nil,
-				searcher: nil,
+		// Completion alone is insufficient: the cache must describe these inputs.
+		if cacheErr == nil && isVocabCacheCurrent(dbPath, inputs) {
+			if err := ensureVocabIndexAt(dbPath); err != nil {
+				log.Warnf("ensure vocab index: %v", err)
 			}
-			if d.registerDictDB() == nil {
-				log.Infof("[timing] vocab.db loaded in %v — skipping MDX decode", time.Since(t0))
-				initAllCss()
-				// Still need to load MDD files for on-demand audio/image serving.
-				loadMDDFiles()
-				return
+			for _, d := range *g {
+				if err := d.registerDictDB(); err != nil {
+					log.Fatalf("register cached dictionary: %v", err)
+				}
 			}
-			log.Warnf("vocab.db exists but registerDictDB failed; falling back to MDX")
-		} else if _, err := os.Stat(dbPath); err == nil {
-			// Partial/corrupt db from a previous crashed dump — remove it so we
-			// start fresh and re-trigger the background dump below.
-			log.Warnf("vocab.db is incomplete, removing and rebuilding")
-			_ = os.Remove(dbPath)
+			log.Infof("[timing] vocab.db loaded in %v — skipping MDX decode", time.Since(t0))
+			initAllCss()
+			loadMDDFiles()
+			return
 		}
-
-		if err := LoadConfig(); err != nil {
-			log.Fatalf("load config err: %v", err)
+		if _, err := os.Stat(dbPath); err == nil {
+			// Remove obsolete derived data before serving requests, including FTS.
+			log.Infof("vocab.db inputs changed or cache is incomplete; rebuilding")
+			if err := os.Remove(dbPath); err != nil {
+				log.Fatalf("remove obsolete vocab cache: %v", err)
+			}
 		}
 		initAllCss()
 		log.Infof("stuck at Register")
@@ -123,28 +160,18 @@ func (g *Dicts) Load(fzf bool, mdd bool, lazy bool) error {
 		}
 		log.Infof("[timing] MDX Register took %v", time.Since(t0))
 
-		// Background: dump all MDX files to vocab.db so the next launch is faster.
+		// Only MDX-backed configurations can be exported by the cache writer.
+		if cacheErr != nil {
+			log.Infof("skipping vocab cache: %v", cacheErr)
+			return
+		}
+		if len(inputs.Sources) == 0 {
+			return
+		}
 		go func() {
-			c, err := ReadConfig()
-			if err != nil {
-				log.Warnf("auto-dump: could not read config: %v", err)
-				return
-			}
-			var mdxPaths []string
-			for _, dc := range c.Dicts {
-				if dc.Enabled != nil && !*dc.Enabled {
-					continue
-				}
-				mdxPaths = append(mdxPaths, filepath.Join(util.DictsPath(), dc.Name+".mdx"))
-			}
-			if len(mdxPaths) == 0 {
-				return
-			}
-			log.Infof("auto-dump: starting background MDX→SQLite dump for %d dict(s)", len(mdxPaths))
 			tDump := time.Now()
-			if err := DumpMDXFilesToSQLite(dbPath, mdxPaths, 0, c.Search.DefinitionIndex.Tokenizer); err != nil {
+			if err := dumpVocabCache(dbPath, inputs); err != nil {
 				log.Errorf("auto-dump: failed: %v", err)
-				_ = os.Remove(dbPath) // don't leave a broken db
 				return
 			}
 			log.Infof("auto-dump: vocab.db ready in %v — next launch will use SQLite", time.Since(tDump))

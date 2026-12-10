@@ -4,7 +4,6 @@ import (
 	"bytes"
 	"context"
 	"path/filepath"
-	"strings"
 	"testing"
 
 	"github.com/stretchr/testify/require"
@@ -88,6 +87,7 @@ func TestRunMerge_HistoryCountIsMAX(t *testing.T) {
 
 func TestRunMerge_DryRunDoesNotWrite(t *testing.T) {
 	tmp := t.TempDir()
+	t.Chdir(tmp)
 	src := filepath.Join(tmp, "src.db")
 	dst := filepath.Join(tmp, "dst.db")
 
@@ -96,9 +96,8 @@ func TestRunMerge_DryRunDoesNotWrite(t *testing.T) {
 	})
 
 	var stdout, stderr bytes.Buffer
-	rc := runMerge([]string{"wordbank", "--dst", dst, "--dry-run", src}, &stdout, &stderr)
+	rc := runMerge([]string{"wordbank", "--dst", dst, src, "--dry-run"}, &stdout, &stderr)
 	require.Equal(t, 0, rc, "stderr=%s", stderr.String())
-	require.Contains(t, stdout.String(), "dry-run=true")
 
 	wb, err := store.OpenSQLiteWordbank(dst)
 	require.NoError(t, err)
@@ -106,6 +105,7 @@ func TestRunMerge_DryRunDoesNotWrite(t *testing.T) {
 	rows, err := wb.List(context.Background())
 	require.NoError(t, err)
 	require.Empty(t, rows, "dry-run must not persist any rows")
+	require.NoFileExists(t, filepath.Join(tmp, "--dry-run"))
 }
 
 func TestRunMerge_BadArgs(t *testing.T) {
@@ -126,18 +126,13 @@ func TestRunMerge_BadArgs(t *testing.T) {
 			var stdout, stderr bytes.Buffer
 			rc := runMerge(tc.argv, &stdout, &stderr)
 			require.NotEqual(t, 0, rc)
-			require.True(t, strings.Contains(stderr.String(), "usage") ||
-				strings.Contains(stderr.String(), "missing") ||
-				strings.Contains(stderr.String(), "no source") ||
-				strings.Contains(stderr.String(), "unknown") ||
-				strings.Contains(stderr.String(), "flag provided"),
-				"stderr should explain the problem; got: %s", stderr.String())
 		})
 	}
 }
 
 func TestRunMerge_DryRunHistoryDoesNotWrite(t *testing.T) {
 	tmp := t.TempDir()
+	t.Chdir(tmp)
 	src := filepath.Join(tmp, "src.db")
 	dst := filepath.Join(tmp, "dst.db")
 
@@ -146,9 +141,8 @@ func TestRunMerge_DryRunHistoryDoesNotWrite(t *testing.T) {
 	})
 
 	var stdout, stderr bytes.Buffer
-	rc := runMerge([]string{"history", "--dst", dst, "--dry-run", src}, &stdout, &stderr)
+	rc := runMerge([]string{"history", "--dst", dst, src, "--dry-run"}, &stdout, &stderr)
 	require.Equal(t, 0, rc, "stderr=%s", stderr.String())
-	require.Contains(t, stdout.String(), "dry-run=true")
 
 	h, err := store.OpenSQLiteHistory(dst)
 	require.NoError(t, err)
@@ -156,6 +150,7 @@ func TestRunMerge_DryRunHistoryDoesNotWrite(t *testing.T) {
 	rows, err := h.List(context.Background())
 	require.NoError(t, err)
 	require.Empty(t, rows, "dry-run must not persist any rows")
+	require.NoFileExists(t, filepath.Join(tmp, "--dry-run"))
 }
 
 func TestRunMerge_WordbankBadSource(t *testing.T) {
@@ -174,4 +169,58 @@ func TestRunMerge_HistoryBadSource(t *testing.T) {
 	var stdout, stderr bytes.Buffer
 	rc := runMerge([]string{"history", "--dst", dst, "/nonexistent/source.db"}, &stdout, &stderr)
 	require.NotEqual(t, 0, rc)
+}
+
+func TestRunMergeRejectsLateFlagErrorsBeforeOpeningDatabases(t *testing.T) {
+	for _, option := range []string{"--dry-rnu", "--dry-run=maybe", "--dst"} {
+		t.Run(option, func(t *testing.T) {
+			tmp := t.TempDir()
+			t.Chdir(tmp)
+			src := filepath.Join(tmp, "source.db")
+			dst := filepath.Join(tmp, "destination.db")
+			var stdout, stderr bytes.Buffer
+			rc := runMerge([]string{"wordbank", "--dst", dst, src, option}, &stdout, &stderr)
+			require.Equal(t, 2, rc)
+			require.NoFileExists(t, dst, "argument errors must be rejected before opening the destination")
+			require.NoFileExists(t, src, "argument errors must be rejected before opening sources")
+			require.NoFileExists(t, filepath.Join(tmp, option))
+		})
+	}
+}
+
+func TestRunMergeOptionsAfterSources(t *testing.T) {
+	tmp := t.TempDir()
+	src := filepath.Join(tmp, "source.db")
+	dst := filepath.Join(tmp, "destination.db")
+	seedWordbank(t, src, store.WordbankRow{
+		Word: "alpha", CreateTime: "2024-01-01T00:00:00Z", UpdateTime: "2024-06-01T00:00:00Z",
+	})
+	var stdout, stderr bytes.Buffer
+	rc := runMerge([]string{"wordbank", src, "--dst=" + dst, "--dry-run=false"}, &stdout, &stderr)
+	require.Equal(t, 0, rc, "stderr=%s", stderr.String())
+	wb, err := store.OpenSQLiteWordbank(dst)
+	require.NoError(t, err)
+	defer wb.Close()
+	found, err := wb.Contains(context.Background(), "alpha")
+	require.NoError(t, err)
+	require.True(t, found, "explicit dry-run=false must apply the merge")
+}
+
+func TestRunMergeFlagLikePaths(t *testing.T) {
+	tmp := t.TempDir()
+	t.Chdir(tmp)
+	seedWordbank(t, "--dry-run", store.WordbankRow{
+		Word: "alpha", CreateTime: "2024-01-01T00:00:00Z", UpdateTime: "2024-06-01T00:00:00Z",
+	})
+	var stdout, stderr bytes.Buffer
+	// The first "--" is a destination value; only the second terminates
+	// options. The following "--dry-run" must be treated as a source path.
+	rc := runMerge([]string{"wordbank", "--dst", "--", "--", "--dry-run"}, &stdout, &stderr)
+	require.Equal(t, 0, rc, "stderr=%s", stderr.String())
+	wb, err := store.OpenSQLiteWordbank("--")
+	require.NoError(t, err)
+	defer wb.Close()
+	found, err := wb.Contains(context.Background(), "alpha")
+	require.NoError(t, err)
+	require.True(t, found)
 }

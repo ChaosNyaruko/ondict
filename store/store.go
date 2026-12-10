@@ -15,7 +15,7 @@
 //     `CURRENT_TIMESTAMP`, which has only second resolution and a
 //     space-separator that mis-sorts against the RFC3339 form used
 //     everywhere else; see ADR D11.)
-//   - The sync-facing methods (Upsert, ListSince, ListChanged) take
+//   - The sync-facing methods (Update, Upsert, ListSince, ListChanged) take
 //     explicit row state so the merge engine can preserve the originating
 //     device's timestamps; SeenAt on the row is set by the local DB at
 //     write time and is the field ListSince/ListChanged filter on.
@@ -99,6 +99,12 @@ type WordbankStore interface {
 	// rows surface in the next pull.
 	Upsert(ctx context.Context, row WordbankRow) error
 
+	// Update reads the full snapshot (including tombstones), calls merge,
+	// and upserts the returned rows in one write transaction. Other writers
+	// cannot change the snapshot before commit. Any error rolls back all
+	// writes. merge must not call back into this store or retain its snapshot.
+	Update(ctx context.Context, merge func([]WordbankRow) ([]WordbankRow, error)) error
+
 	// GCTombstones permanently removes tombstoned rows whose deleted_at is
 	// strictly less than `before`. Returns the number of rows removed.
 	// Callers should choose `before` conservatively (e.g. now-90d) so all
@@ -135,6 +141,10 @@ type HistoryStore interface {
 	// Upsert applies a row with caller-provided fields verbatim. Same
 	// contract as WordbankStore.Upsert.
 	Upsert(ctx context.Context, row HistoryRow) error
+
+	// Update has the same atomic snapshot-and-write contract as
+	// WordbankStore.Update.
+	Update(ctx context.Context, merge func([]HistoryRow) ([]HistoryRow, error)) error
 
 	// GCTombstones permanently removes tombstoned rows whose deleted_at is
 	// strictly less than `before`. Returns the number of rows removed.

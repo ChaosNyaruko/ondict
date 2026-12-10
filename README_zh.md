@@ -54,7 +54,7 @@
 市面上有一些类似的产品。它们都是成熟的产品，但可能不太适合我（或您）的某些使用场景。相比之下，这个应用虽然还不够完善，但也有其独特的优势：
 - 可以作为CLI应用程序使用，符合UNIX标准输出约定。因此您可以进一步处理输出，或将其嵌入到任何类UNIX的CLI工具中，然后轻松地集成到您的CLI/TUI工作流程中。
 - 输出可以是纯文本（如Markdown格式），因此您可以使用任何渲染器来渲染它。您还可以将其嵌入到您的可扩展编辑器中。我们提供了开箱即用的[neovim](https://neovim.io)集成。
-- 原始输出（特别是MDX词典）就是HTML/CSS/JavaScript，所以您可以直接用它搭建服务器，通过浏览器随时随地访问，无需安装任何其他应用。例如：[演示网站](https://mini.freecloud.dev)
+- 原始输出（特别是MDX词典）就是HTML/CSS/JavaScript，所以您可以直接用它搭建服务器，通过浏览器随时随地访问，无需安装任何其他应用。例如：[演示网站](https://ondict.freecloud.dev)
 - 易于跨平台。核心使用Go语言编写。
 - 免费开源，如果您喜欢就fork/PR/issue吧！
 
@@ -67,8 +67,15 @@
 - 基于[朗文在线词典](https://ldoceonline.com)的**在线**查询支持
 - 与(n)vim集成，随意在您使用的任何编辑器中使用！
 - 在离线模式下，支持MDX引擎。在线引擎可能更全面和更新，但由于首次需要进行HTTP请求，所以速度较慢。而离线模式可以在没有网络连接的情况下工作，但需要预先加载[词典文件](#离线)。
+  惰性加载支持跨多个压缩记录块的 MDX 词条和 MDD 资源，按完整字节区间读取内容。
+  MDX/MDD 的常用约定（`@@@LINK=`、`entry://`、`sound://`、文件头属性等）以及 ondict 尚未支持的部分，见 [`docs/mdx-conventions_zh.md`](docs/mdx-conventions_zh.md)。
 - 当 `vocab.db` 已构建时，还可以用 SQLite FTS 在释义内容里反向搜索关键词。
 - **Android 应用** — 原生 APK，在手机上直接运行完整的词典服务。可直接在手机上导入 MDX 文件，应用会自动构建 SQLite 缓存，后续启动极快。
+
+`vocab.db` 是派生缓存，不能替代源 MDX 文件。启动时会校验词典配置及顺序、类型、
+分词器和 MDX 内容哈希；输入变化或旧缓存缺少身份元数据时会重新构建，成功后才替换缓存。
+SHA-256 校验会在启动时顺序读取一次各个启用的 MDX 文件。修改在重启进程后生效，
+不提供热重载；重建完成前释义反向搜索不可用。
 
 # 安装
 ## 从源码构建（推荐）
@@ -99,14 +106,16 @@ ondict -init
 
 ### 工作原理
 
-Android 应用通过 [gomobile](https://pkg.go.dev/golang.org/x/mobile/cmd/gomobile) 将完整的 Go 词典服务器内嵌到 APK 中。启动时在本地 `127.0.0.1:1345` 启动 HTTP 服务，并用 WebView 展示与桌面端完全相同的 Web 界面。
+Android 应用通过 [gomobile](https://pkg.go.dev/golang.org/x/mobile/cmd/gomobile) 内嵌 Go 词典引擎。原生控件直接调用 Go 查询和补全，WebView 负责渲染词条。启动时先初始化路径和本地数据库，词典加载则等配置完成后再进行。
 
 ### 词典配置
 
 1. 打开应用，点击 **Import Dict**（或菜单按钮）
 2. 从本地存储选择 `.mdx` 文件
 3. 设置词典类型（如 `LONGMAN/Easy`、`MDX` 等）
-4. 重启应用 — 首次加载新词典时，应用会在后台构建 SQLite 缓存；之后每次启动从 SQLite 加载，启动时间不到一秒
+4. 点击 **Done** 返回查词页。全新安装后首次导入词典，无需重启应用即可查询；应用会在后台构建 SQLite 缓存，供后续启动使用。
+
+词典仍按进程加载一次；已有词典加载完成后再修改词典列表，目前不支持热重载。
 
 ### 数据存储
 
@@ -141,6 +150,8 @@ dumpdict -f path/to/dict.mdx -fts-tokenizer trigram
 dumpdict -f path/to/dict.mdd
 ```
 当传入MDX文件时，如果旁边存在同名的`.mdd`文件，`dumpdict`也会自动导出它。目录模式会同时扫描`.mdx`和`.mdd`文件。
+
+MDD资源只能导出到缓存目录内。通过路径或符号链接越出该目录时会返回错误；报错前已导出的资源不会回滚。
 
 可以参考[这个文件](./schema.sql)中的vocab表结构进行查看，或二次开发！
 
@@ -177,6 +188,8 @@ HTML server 还提供独立的 Word Bank 页面：`/words`。
 你可以在词条页或释义搜索结果卡片上保存想学习的新词，然后到 `/words` 里复习、重新打开词条或移除单词。
 Word Bank 独立于普通查询历史，数据保存在 Ondict 配置目录下的 `wordbank.db` 中。
 
+`/auth`历史复习接口要求先通过`/login`登录；未登录请求只会重定向，不返回历史记录。这不是全站认证。当前内置登录凭据和Cookie签名密钥仍固定在源码中，因此请限制服务器的网络访问范围，或在对外开放前通过反向代理实施独立认证。
+
 ### 数据库合并（离线）
 
 如果你在多台设备上累积了不同的 `wordbank.db` / `history.db`（比如笔记本+台式机，或换手机前后），`ondict merge` 子命令可以将它们合并到一份，使用 `update_time` 做最后写入者获胜（last-writer-wins），并通过逐行的墓碑（tombstone）让删除也能传播：
@@ -186,7 +199,15 @@ ondict merge wordbank --dst merged.db src1.db src2.db src3.db
 ondict merge history  --dst merged.db src1.db src2.db [--dry-run]
 ```
 
+选项可以放在源文件路径之前、之间或之后。`--dry-run`只预览合并，不应用行数据变更；`--dry-run=false`会执行合并。对于以`-`开头的源文件路径，请在它们之前使用`--`终止选项解析。
+
+dry-run仍会打开数据库，并可能执行建库或schema迁移，因此不是严格只读操作。
+
 对于 history，合并后的 `count` 取各来源的 `MAX`（幂等：重复合并同一个源不会出现重复计数）。
+
+Wordbank合并遵循SQLite的`NOCASE`规则：`Apple`和`apple`等ASCII大小写变体视为同一个词，非ASCII大小写变体仍分别保留。已有记录保留目标库的原始拼写；history中的单词身份仍区分大小写。
+
+每个来源到目标库的合并都在一个SQLite写事务内完成，包括冲突判定，避免并发同步或本地写入使合并快照过期。失败时会回滚该来源的整批写入；不同源文件以及wordbank/history两个数据库之间仍是独立事务。
 
 完整的设计依据见 [`docs/adr/0001-wordbank-history-sync.md`](docs/adr/0001-wordbank-history-sync.md)。
 
@@ -212,7 +233,7 @@ ondict sync --base-url https://sync.example.com --loop 10m \
             --gc-tombstones-after 2160h                              # 常驻，每 10 分钟同步，墓碑保留 90 天
 ```
 
-Android 端：在 Activity 里调用 `mobile.ConfigureSync(baseURL, user, pass)` 然后 `mobile.Sync()` 即可。本次起 Android 端会记录自身查询历史，所以也会同步到上游。
+Android 端：在 Activity 里调用 `mobile.ConfigureSync(baseURL, user, pass)` 然后 `mobile.Sync()` 即可。原生 `mobile.QueryEntry()` 会把每次非空白查询（包括未命中）记录到共享 SQLite 历史库，查询次数和时间可同步到上游。自动补全和资源请求不记录历史；历史写入失败不影响查词。
 
 完整的部署 / 迁移指南（含"把现有 `~/.config/ondict/{wordbank,history}.db`
 转成 sync 用户库"的步骤）见
